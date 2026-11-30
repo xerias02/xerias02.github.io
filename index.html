@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>ระบบประเมินพื้นที่และผลการปฏิบัติงานแม่บ้านผ่าน QR Code</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <!-- Top App Bar -->
+  <header class="app-header">
+    <div class="header-container">
+      <div class="header-brand-icon" title="โลโก้ระบบประเมินแม่บ้าน">
+        <svg viewBox="0 0 100 100" width="42" height="42" xmlns="http://www.w3.org/2000/svg">
+          <rect width="100" height="100" rx="22" fill="#77B9B5"/>
+          <circle cx="50" cy="52" r="36" fill="#BCE0DD"/>
+          <circle cx="44" cy="23" r="9" fill="#5D9B97"/>
+          <path d="M29 44 C29 29, 59 29, 59 44 Z" fill="#5D9B97"/>
+          <circle cx="44" cy="46" r="14" fill="#FFFFFF" stroke="#5D9B97" stroke-width="2.5"/>
+          <circle cx="39" cy="44" r="1.8" fill="#5D9B97"/>
+          <circle cx="49" cy="44" r="1.8" fill="#5D9B97"/>
+          <path d="M40 51 Q44 55 48 51" fill="none" stroke="#5D9B97" stroke-width="2" stroke-linecap="round"/>
+          <path d="M23 84 C23 66, 65 66, 65 84 Z" fill="#E6ECEC" stroke="#5D9B97" stroke-width="2.5"/>
+          <path d="M33 67 L33 84 L55 84 L55 67" fill="#FFFFFF" stroke="#5D9B97" stroke-width="2.5"/>
+          <rect x="75" y="45" width="4" height="42" rx="2" fill="#D5DFDF" stroke="#5D9B97" stroke-width="2"/>
+          <path d="M68 26 L86 26 L83 45 L71 45 Z" fill="#FFFFFF" stroke="#5D9B97" stroke-width="2.5" stroke-linejoin="round"/>
+          <line x1="72" y1="26" x2="73" y2="34" stroke="#5D9B97" stroke-width="2"/>
+          <line x1="77" y1="26" x2="77" y2="35" stroke="#5D9B97" stroke-width="2"/>
+          <line x1="82" y1="26" x2="81" y2="34" stroke="#5D9B97" stroke-width="2"/>
+          <rect x="70" y="39" width="14" height="5" fill="#77B9B5" stroke="#5D9B97" stroke-width="1.8"/>
+          <circle cx="77" cy="72" r="4.5" fill="#FFFFFF" stroke="#5D9B97" stroke-width="2"/>
+        </svg>
+      </div>
+      <div class="header-title-wrap">
+        <h1 id="headerTitle">ระบบประเมินพื้นที่และแม่บ้าน</h1>
+        <p id="headerSubtitle">พร้อมใช้งาน · เลือกจุดตรวจหรือดูรายงาน</p>
+      </div>
+      <span id="headerRoleBadge" class="header-role-pill">
+        <i class="fa-solid fa-crown"></i> ผู้ดูแลระบบ
+      </span>
+    </div>
+  </header>
+
+  <main class="main-content">
+
+    <!-- VIEW 1: หน้าเลือกจุดสแกน -->
+    <section id="spotPickerView" class="view">
+      <div class="hero-welcome-card">
+        <div class="hero-badge"><i class="fa-solid fa-wand-magic-sparkles"></i> โหมดจำลอง & ทดสอบหน้างาน</div>
+        <h2>เลือกจุดพื้นที่เพื่อเริ่มประเมิน</h2>
+        <p>กดเลือกจุดด้านล่างเพื่อจำลองการประเมินเหมือนผู้ใช้งานจริงที่สแกน QR Code ประจำจุดได้ทันที</p>
+        <div class="hero-search-wrap">
+          <i class="fa-solid fa-magnifying-glass"></i>
+          <input type="text" id="spotSearchInput" placeholder="ค้นหาชื่อห้อง อาคาร หรือแม่บ้านผู้ดูแล...">
+        </div>
+      </div>
+
+      <div id="spotZoneFilterChips" class="zone-chips-row"></div>
+      <div id="spotPickerGrid" class="spot-picker-grid"></div>
+    </section>
+
+    <!-- VIEW 2: หน้าประเมินเฉพาะจุด -->
+    <section id="evaluateView" class="view" hidden>
+      <div id="backToPickerBar" class="back-to-picker-bar" hidden>
+        <button type="button" id="backToPickerBtn" class="btn-back-pill">
+          <i class="fa-solid fa-arrow-left"></i> กลับไปหน้าเลือกจุดทั้งหมด
+        </button>
+        <span class="sim-mode-tag"><i class="fa-solid fa-flask"></i> โหมดทดสอบประเมิน</span>
+      </div>
+
+      <div class="scanned-banner">
+        <div class="scanned-banner-top">
+          <div class="scanned-check-circle"><i class="fa-solid fa-qrcode"></i></div>
+          <div class="scanned-info">
+            <span class="scanned-tag"><i class="fa-solid fa-location-dot"></i> จุดที่สแกน · <span id="evalLocCode">LOC-01</span></span>
+            <h2 id="evalLocName">ชื่อสถานที่</h2>
+            <p id="evalLocZone">ประเภทพื้นที่</p>
+          </div>
+        </div>
+        <div class="scanned-meta-bar">
+          <div class="scanned-staff-inline">
+            <img id="evalStaffAvatar" src="" alt="รูปแม่บ้าน" class="mini-staff-avatar" hidden>
+            <span><i class="fa-solid fa-user-nurse"></i> ผู้รับผิดชอบ: <strong id="evalStaffName">-</strong><small id="evalReplacementNotice" class="eval-replacement-inline" hidden></small></span>
+          </div>
+          <div><i class="fa-regular fa-clock"></i> <span id="evalTimestamp">-</span></div>
+        </div>
+      </div>
+
+      <div class="eval-progress-card">
+        <div class="eval-progress-top">
+          <span id="evalFormTitle" class="form-badge-title">แบบประเมิน: -</span>
+          <span id="evalProgressText" class="progress-counter">ประเมินแล้ว: 0 / 0 ข้อ</span>
+        </div>
+        <div class="progress-track">
+          <div id="evalProgressFill" class="progress-fill" style="width: 0%;"></div>
+        </div>
+        <div class="scale-legend-bar">
+          <span class="legend-chip legend-1">1 ควรปรับปรุง</span>
+          <span class="legend-chip legend-2">2 พอใช้</span>
+          <span class="legend-chip legend-3">3 ดี</span>
+          <span class="legend-chip legend-4">4 ดีมาก</span>
+        </div>
+      </div>
+
+      <form id="dynamicEvalForm">
+        <div id="dynamicQuestionsContainer" class="dynamic-questions-list"></div>
+
+        <div class="comment-card">
+          <label for="evalComment"><i class="fa-solid fa-comment-dots"></i> ข้อเสนอแนะ / หมายเหตุหน้างาน (ไม่บังคับ)</label>
+          <textarea id="evalComment" rows="2" placeholder="ระบุรายละเอียดเพิ่มเติมตามสภาพจริง ณ เวลาตรวจ..."></textarea>
+
+          <div class="photo-attach-box">
+            <label for="evalPhotoInput" class="photo-upload-label">
+              <i class="fa-solid fa-camera"></i> แนบไฟล์รูปภาพประกอบ (ไม่บังคับ)
+            </label>
+            <input type="file" id="evalPhotoInput" accept="image/*" capture="environment" class="photo-file-input">
+            <div id="evalPhotoPreviewWrap" class="photo-preview-wrap" hidden>
+              <img id="evalPhotoPreviewImg" src="" alt="ตัวอย่างรูปภาพที่แนบ">
+              <button type="button" id="removeEvalPhotoBtn" class="btn-danger-sm">
+                <i class="fa-solid fa-trash"></i> ลบรูป
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <p id="evalValidationMsg" class="validation-error" hidden></p>
+
+        <div class="eval-submit-bar">
+          <button type="submit" class="btn-primary btn-full btn-ripple">
+            <i class="fa-solid fa-paper-plane"></i> ส่งผลการประเมิน
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- VIEW 3: หน้ายืนยันเมื่อประเมินเสร็จ -->
+    <section id="successView" class="view" hidden>
+      <div class="success-box">
+        <div class="success-icon-ring"><i class="fa-solid fa-circle-check"></i></div>
+        <h2>ประเมินเสร็จเรียบร้อย!</h2>
+        <p>บันทึกผลการประเมินเข้าสู่ระบบเรียบร้อยแล้ว ขอบคุณที่ร่วมพัฒนาคุณภาพพื้นที่</p>
+        <div id="successSummaryCard" class="success-detail-card"></div>
+
+        <div id="successAdminActions" class="success-actions-row" hidden>
+          <button type="button" id="evalAnotherSpotBtn" class="btn-secondary">
+            <i class="fa-solid fa-rotate-right"></i> ประเมินจุดอื่นต่อ
+          </button>
+          <button type="button" id="goToReportAfterEvalBtn" class="btn-primary">
+            <i class="fa-solid fa-chart-pie"></i> ดูผลในหน้ารายงาน
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: หน้ากรอกรหัสผ่านสำหรับผู้สแกน QR -->
+    <section id="adminLoginView" class="view" hidden>
+      <div class="auth-card">
+        <div class="auth-icon-wrap"><i class="fa-solid fa-shield-halved"></i></div>
+        <h2>ยืนยันสิทธิ์ของผู้ดูแล</h2>
+        <form id="adminLoginForm">
+          <div class="field-group">
+            <label for="adminPasscodeInput">รหัสผ่านผู้ดูแลระบบ</label>
+            <input type="password" id="adminPasscodeInput" class="input-text" placeholder="กรอกรหัสผ่าน..." autocomplete="off" required>
+          </div>
+          <p id="adminLoginError" class="validation-error" hidden><i class="fa-solid fa-circle-exclamation"></i> รหัสผ่านไม่ถูกต้อง กรุณาลองใหม่</p>
+          <div class="auth-actions">
+            <button type="button" id="cancelAdminLoginBtn" class="btn-secondary">กลับหน้าประเมิน</button>
+            <button type="submit" class="btn-primary"><i class="fa-solid fa-unlock-keyhole"></i> ยืนยันรหัสผ่าน</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- VIEW 5: หน้า รายงานแสดงผล -->
+    <section id="reportsView" class="view" hidden>
+
+      <!-- แถบแจ้งเตือนสีแดงเด่น แสดงตัวเลขจุดที่ต้องปรับปรุง + ปุ่มตรวจสอบ -->
+      <div id="needsFixAlertBanner" class="needs-fix-banner" role="region" aria-label="แจ้งเตือนจุดที่ต้องปรับปรุง">
+        <div class="needs-fix-left">
+          <div id="needsFixCountBadge" class="needs-fix-count-badge">0</div>
+          <div>
+            <h3 id="needsFixTitle" class="needs-fix-title">กำลังตรวจสอบสถานะพื้นที่...</h3>
+            <p id="needsFixSub" class="needs-fix-sub">จุดที่คะแนนต่ำกว่า 2.50 หรือมีหัวข้อไม่ผ่านเกณฑ์</p>
+          </div>
+        </div>
+        <button type="button" id="openInspectModalBtn" class="btn-inspect-red">
+          <i class="fa-solid fa-magnifying-glass-chart"></i> ตรวจสอบ
+        </button>
+      </div>
+
+      <!-- ตัวกรองดูประวัติการประเมินย้อนหลัง -->
+      <div class="filter-panel">
+        <div class="filter-panel-header">
+          <h3><i class="fa-solid fa-filter text-primary"></i> กรองข้อมูลและค้นหาประวัติย้อนหลัง</h3>
+          <button type="button" id="resetReportFiltersBtn" class="text-link-btn">
+            <i class="fa-solid fa-rotate-left"></i> ล้างตัวกรอง
+          </button>
+        </div>
+
+        <div class="quick-period-bar" role="group" aria-label="ตัวกรองช่วงเวลาย้อนหลัง">
+          <button type="button" class="period-chip active" data-period="all">ทั้งหมด</button>
+          <button type="button" class="period-chip" data-period="today">วันนี้</button>
+          <button type="button" class="period-chip" data-period="yesterday">เมื่อวาน</button>
+          <button type="button" class="period-chip" data-period="7d">7 วันล่าสุด</button>
+          <button type="button" class="period-chip" data-period="thisMonth">เดือนนี้</button>
+          <button type="button" class="period-chip" data-period="custom"><i class="fa-regular fa-calendar-days"></i> เลือกวันที่ / เวลา</button>
+        </div>
+
+        <div id="customDateRangeBox" class="custom-date-box" hidden>
+          <div class="filter-grid-2col">
+            <div class="field-group">
+              <label for="repFilterExactDay">เลือกวันที่เจาะจง</label>
+              <input type="date" id="repFilterExactDay" class="input-select">
+            </div>
+            <div class="field-group">
+              <label for="repFilterMonth">หรือเลือกดูทั้งเดือน</label>
+              <input type="month" id="repFilterMonth" class="input-select">
+            </div>
+            <div class="field-group">
+              <label for="repFilterDateFrom">ตั้งแต่วันที่</label>
+              <input type="date" id="repFilterDateFrom" class="input-select">
+            </div>
+            <div class="field-group">
+              <label for="repFilterDateTo">ถึงวันที่</label>
+              <input type="date" id="repFilterDateTo" class="input-select">
+            </div>
+            <div class="field-group">
+              <label for="repFilterTimeFrom">ตั้งแต่เวลา</label>
+              <input type="time" id="repFilterTimeFrom" class="input-select">
+            </div>
+            <div class="field-group">
+              <label for="repFilterTimeTo">ถึงเวลา</label>
+              <input type="time" id="repFilterTimeTo" class="input-select">
+            </div>
+          </div>
+        </div>
+
+        <div class="filter-grid-2col" style="margin-top: 8px;">
+          <div class="field-group">
+            <label for="repFilterLocation">จุด / พื้นที่</label>
+            <select id="repFilterLocation" class="input-select"><option value="">ทุกพื้นที่</option></select>
+          </div>
+          <div class="field-group">
+            <label for="repFilterStaff">แม่บ้านผู้รับผิดชอบ</label>
+            <select id="repFilterStaff" class="input-select"><option value="">ทุกคน / ทุกจุด</option></select>
+          </div>
+        </div>
+
+        <div class="history-search-row">
+          <div class="search-input-icon">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="text" id="repKeywordSearch" class="input-text" placeholder="ค้นหาคำในหมายเหตุ, ชื่อจุด, รหัส EV-...">
+          </div>
+          <button type="button" id="applyReportSearchBtn" class="btn-primary-sm">
+            <i class="fa-solid fa-search"></i> ค้นหา
+          </button>
+        </div>
+      </div>
+
+      <!-- KPI Summary Cards -->
+      <div class="kpi-grid-4">
+        <div class="kpi-card">
+          <div class="kpi-icon bg-primary-soft text-primary"><i class="fa-solid fa-star"></i></div>
+          <span class="kpi-label">คะแนนเฉลี่ยรวม</span>
+          <strong id="kpiAvgScore" class="kpi-value text-primary">-</strong>
+          <span class="kpi-sub">เต็ม 4.00 คะแนน</span>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-icon bg-blue-soft text-blue"><i class="fa-solid fa-clipboard-check"></i></div>
+          <span class="kpi-label">จำนวนการประเมิน</span>
+          <strong id="kpiTotalCount" class="kpi-value text-blue">0 ครั้ง</strong>
+          <span class="kpi-sub">ตามตัวกรองที่เลือก</span>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-icon bg-green-soft text-green"><i class="fa-solid fa-award"></i></div>
+          <span class="kpi-label">เกณฑ์ดีมาก (≥3.5)</span>
+          <strong id="kpiExcellentPct" class="kpi-value text-green">0%</strong>
+          <span class="kpi-sub">สัดส่วนผ่านเกณฑ์สูง</span>
+        </div>
+        <div class="kpi-card kpi-card-danger-clickable" id="kpiDangerCardBtn" title="กดเพื่อตรวจสอบจุดที่ต้องปรับปรุง">
+          <div class="kpi-icon bg-danger-soft text-danger"><i class="fa-solid fa-triangle-exclamation"></i></div>
+          <span class="kpi-label">จุดต้องปรับปรุง</span>
+          <strong id="kpiNeedsFixCount" class="kpi-value text-danger">0 จุด</strong>
+          <span class="kpi-sub text-danger" style="font-weight:600;">กดตรวจสอบรายละเอียด →</span>
+        </div>
+      </div>
+
+      <!-- กราฟแสดงเฉพาะจุดที่มีคะแนนต่ำ/ต้องปรับปรุง -->
+      <div class="chart-card">
+        <div class="chart-card-head">
+          <div>
+            <h3><i class="fa-solid fa-chart-column text-danger"></i> กราฟเจาะลึกจุดที่คะแนนต่ำ / ต้องปรับปรุง</h3>
+            <p class="chart-helper-desc">แสดงเฉพาะพื้นที่ที่คะแนนต่ำกว่าเกณฑ์มาตรฐาน (3.20) เรียงจากต่ำสุด · ปัดซ้าย-ขวาเพื่อดูทุกแท่ง</p>
+          </div>
+          <span id="lowChartBarCountBadge" class="chart-count-pill">0 จุด</span>
+        </div>
+        <div class="chart-scroll-wrapper">
+          <div id="areaComparisonInner" class="chart-scroll-inner">
+            <canvas id="areaComparisonChart"></canvas>
+          </div>
+        </div>
+        <div id="lowAreasLegendTags" class="low-areas-tags-grid"></div>
+      </div>
+
+      <!-- กราฟแนวโน้มคะแนนเฉลี่ยรายวัน -->
+      <div class="chart-card">
+        <div class="chart-card-head">
+          <div>
+            <h3><i class="fa-solid fa-chart-line text-primary"></i> ภาพรวมคะแนนเฉลี่ยความสะอาดรายวัน</h3>
+            <p class="chart-helper-desc">นำคะแนนประเมินของทุกจุดในแต่ละวันมาเฉลี่ยรวมกัน เพื่อดูว่ามาตรฐานความสะอาดดีขึ้นหรือลดลง</p>
+          </div>
+        </div>
+        <div class="chart-canvas-wrap">
+          <canvas id="trendLineChart"></canvas>
+        </div>
+      </div>
+
+      <div class="rank-grid-2col">
+        <div class="rank-card">
+          <h4><i class="fa-solid fa-arrow-trend-down text-danger"></i> พื้นที่คะแนนต่ำสุด</h4>
+          <div id="lowestAreasList" class="rank-list"></div>
+        </div>
+        <div class="rank-card">
+          <h4><i class="fa-solid fa-arrow-trend-up text-green"></i> พื้นที่คะแนนสูงสุด</h4>
+          <div id="highestAreasList" class="rank-list"></div>
+        </div>
+      </div>
+
+      <!-- ประวัติการประเมินทั้งหมด -->
+      <div class="history-panel">
+        <div class="history-header-top">
+          <div>
+            <h3><i class="fa-solid fa-clock-rotate-left text-primary"></i> ประวัติการประเมินทั้งหมด</h3>
+            <span id="activeFilterSummaryText" class="filter-summary-caption">แสดงข้อมูลทั้งหมด</span>
+          </div>
+          <button type="button" id="toggleSelectModeBtn" class="btn-select-mode">
+            <i class="fa-regular fa-square-check"></i> เลือกหลายรายการ
+          </button>
+        </div>
+
+        <div class="quick-excel-bar">
+          <button type="button" id="exportTodayExcelBtn" class="btn-excel-quick">
+            <i class="fa-solid fa-file-excel"></i> ดาวน์โหลดทั้งหมดของวันนี้
+          </button>
+          <button type="button" id="exportMonthExcelBtn" class="btn-excel-quick">
+            <i class="fa-solid fa-calendar-check"></i> ดาวน์โหลดทั้งหมดภายในเดือนนี้
+          </button>
+          <button type="button" id="exportFilteredExcelBtn" class="btn-outline-sm">
+            <i class="fa-solid fa-download"></i> Excel ตามที่กรอง
+          </button>
+        </div>
+
+        <div id="multiSelectActionBar" class="multi-select-toolbar" hidden>
+          <div class="multi-select-left">
+            <button type="button" id="selectAllHistoryBtn" class="btn-outline-sm">เลือกทั้งหมด</button>
+            <span id="selectedCountLabel" class="selected-count-text">เลือกแล้ว 0 รายการ</span>
+          </div>
+          <div class="multi-select-right">
+            <button type="button" id="exportSelectedExcelBtn" class="btn-primary-sm" disabled>
+              <i class="fa-solid fa-file-excel"></i> สร้าง Excel (<span id="exportSelectedBtnNum">0</span>)
+            </button>
+            <button type="button" id="cancelSelectModeBtn" class="btn-secondary-sm">ยกเลิก</button>
+          </div>
+        </div>
+
+        <p class="long-press-hint"><i class="fa-solid fa-hand-pointer"></i> เคล็ดลับ: กดปุ่ม <strong>"เลือกหลายรายการ"</strong> หรือ <strong>กดค้างที่การ์ด</strong> เพื่อเลือกหลายรายการแล้วส่งออกเป็น Excel (กด 1 ครั้งเพื่อดูรายละเอียดและรูปแม่บ้าน)</p>
+
+        <div id="historyCardsList" class="history-cards-list"></div>
+      </div>
+    </section>
+
+    <!-- VIEW 6: หน้า จัดการระบบ -->
+    <section id="manageView" class="view" hidden>
+      <div class="admin-segmented-tabs" role="tablist">
+        <button type="button" class="seg-tab active" data-admin-tab="tabLocations">
+          <i class="fa-solid fa-qrcode"></i> จุดสแกน QR
+        </button>
+        <button type="button" class="seg-tab" data-admin-tab="tabForms">
+          <i class="fa-solid fa-list-check"></i> ชุดแบบประเมิน
+        </button>
+        <button type="button" class="seg-tab" data-admin-tab="tabStaff">
+          <i class="fa-solid fa-users"></i> แม่บ้าน
+        </button>
+      </div>
+
+      <div id="tabLocations" class="admin-tab-panel active">
+        <div class="admin-section-intro">
+          <div>
+            <h3>จัดการจุดสแกน QR Code</h3>
+            <p>สร้าง แก้ไข ลบจุดสแกน ผูกชุดแบบประเมินและแม่บ้าน พร้อมดู/ทดสอบ QR Code ของแต่ละจุด</p>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button type="button" id="openNewLocationModalBtn" class="btn-primary" style="flex:1;">
+              <i class="fa-solid fa-plus"></i> เพิ่มจุดสแกนใหม่
+            </button>
+            <button type="button" id="resetSeedDataBtn" class="btn-secondary" title="คืนค่าข้อมูลตั้งต้น">
+              <i class="fa-solid fa-rotate-left"></i> คืนค่าจำลอง
+            </button>
+          </div>
+        </div>
+        <div id="adminLocationsList" class="admin-item-list"></div>
+      </div>
+
+      <div id="tabForms" class="admin-tab-panel" hidden>
+        <div class="admin-section-intro">
+          <div>
+            <h3>จัดการชุดแบบประเมิน</h3>
+            <p>สร้าง แก้ไข ลบชุดคำถาม และเพิ่มหรือลดจำนวนข้อได้อิสระ</p>
+          </div>
+          <button type="button" id="openNewFormModalBtn" class="btn-primary btn-full">
+            <i class="fa-solid fa-plus"></i> สร้างชุดแบบประเมินใหม่
+          </button>
+        </div>
+        <div id="adminFormsList" class="admin-item-list"></div>
+      </div>
+
+      <div id="tabStaff" class="admin-tab-panel" hidden>
+        <div class="admin-section-intro">
+          <div>
+            <h3>จัดการข้อมูลแม่บ้าน</h3>
+            <p>เพิ่ม แก้ไข แนบรูปภาพใบหน้าแม่บ้าน และลบข้อมูลแม่บ้านผู้รับผิดชอบได้ทั้งหมด (ซิงค์กับประวัติการประเมินอัตโนมัติ)</p>
+          </div>
+          <button type="button" id="openNewStaffModalBtn" class="btn-primary btn-full">
+            <i class="fa-solid fa-user-plus"></i> เพิ่มรายชื่อแม่บ้าน
+          </button>
+        </div>
+        <div id="adminStaffList" class="admin-item-list"></div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- BOTTOM NAVIGATION BAR -->
+  <nav id="bottomNavBar" class="bottom-nav" aria-label="เมนูหลัก">
+    <div class="bottom-nav-inner">
+      <button type="button" class="bottom-nav-btn active" data-nav-target="evaluate">
+        <span class="nav-icon-bubble">
+          <i class="fa-solid fa-qrcode"></i>
+        </span>
+        <span class="nav-label" id="navEvalLabel">เลือกจุดประเมิน</span>
+      </button>
+
+      <button type="button" class="bottom-nav-btn" data-nav-target="reports">
+        <span class="nav-icon-bubble" style="position:relative;">
+          <i class="fa-solid fa-chart-pie"></i>
+          <span id="navReportAlertDot" class="nav-red-badge" hidden>0</span>
+        </span>
+        <span class="nav-label">รายงานแสดงผล</span>
+        <span id="navLockReports" class="nav-lock-dot" hidden><i class="fa-solid fa-lock"></i></span>
+      </button>
+
+      <button type="button" class="bottom-nav-btn" data-nav-target="manage">
+        <span class="nav-icon-bubble">
+          <i class="fa-solid fa-sliders"></i>
+        </span>
+        <span class="nav-label">จัดการระบบ</span>
+        <span id="navLockManage" class="nav-lock-dot" hidden><i class="fa-solid fa-lock"></i></span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- MODAL 1: เพิ่ม / แก้ไข จุดสแกน QR -->
+  <div id="locationModal" class="modal-backdrop" hidden>
+    <div class="modal-sheet">
+      <div class="modal-sheet-header">
+        <h3 id="locationModalTitle">เพิ่มจุดสแกน QR ใหม่</h3>
+        <button type="button" class="modal-close-btn" data-close-modal="locationModal"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form id="locationForm">
+        <input type="hidden" id="locEditId">
+        <div class="field-group">
+          <label for="locNameInput">ชื่อจุดสแกน / สถานที่ *</label>
+          <input type="text" id="locNameInput" class="input-text" placeholder="เช่น ห้องน้ำหญิง อาคาร 1 ชั้น 2" required>
+        </div>
+        <div class="field-group">
+          <label for="locBuildingSelect">อาคาร / อาคารสถานที่ *</label>
+          <input type="text" id="locBuildingSelect" class="input-text" list="buildingOptionsList" placeholder="เลือกอาคารเดิม หรือพิมพ์ชื่ออาคารใหม่ เช่น อาคาร E" autocomplete="off" required>
+          <datalist id="buildingOptionsList"></datalist>
+          <small class="field-hint">พิมพ์ชื่ออาคารใหม่ได้ทันที ระบบจะบันทึกไว้เป็นตัวเลือกสำหรับครั้งถัดไป</small>
+        </div>
+        <div class="field-group">
+          <label for="locZoneInput">ประเภทพื้นที่ / โซน *</label>
+          <input type="text" id="locZoneInput" class="input-text" list="zoneOptionsList" placeholder="เลือกโซนเดิม หรือพิมพ์โซนใหม่ เช่น ห้องประชุมใหญ่" autocomplete="off" required>
+          <datalist id="zoneOptionsList"></datalist>
+          <small class="field-hint">เพิ่มชื่อโซนใหม่ได้อย่างอิสระ เช่น ห้องประชุม ลานกิจกรรม หรืออาคารจอดรถ</small>
+        </div>
+        <div class="field-group">
+          <label for="locFormSelect">จับคู่ชุดแบบประเมิน *</label>
+          <select id="locFormSelect" class="input-select" required></select>
+        </div>
+        <div class="field-group">
+          <label for="locStaffSelect">แม่บ้านผู้รับผิดชอบ (ไม่บังคับ)</label>
+          <select id="locStaffSelect" class="input-select"></select>
+        </div>
+        <div class="modal-footer-btns">
+          <button type="button" class="btn-secondary" data-close-modal="locationModal">ยกเลิก</button>
+          <button type="submit" class="btn-primary">บันทึกจุดสแกน</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 2: สร้าง / แก้ไข ชุดแบบประเมินและคำถาม -->
+  <div id="formBuilderModal" class="modal-backdrop" hidden>
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-sheet-header">
+        <h3 id="formModalTitle">สร้างชุดแบบประเมินใหม่</h3>
+        <button type="button" class="modal-close-btn" data-close-modal="formBuilderModal"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form id="formBuilderForm">
+        <input type="hidden" id="formEditId">
+        <div class="field-group">
+          <label for="formTitleInput">ชื่อชุดแบบประเมิน *</label>
+          <input type="text" id="formTitleInput" class="input-text" placeholder="เช่น แบบประเมินห้องน้ำมาตรฐาน" required>
+        </div>
+        <div class="field-group">
+          <label for="formDescInput">คำอธิบายสั้น ๆ</label>
+          <input type="text" id="formDescInput" class="input-text" placeholder="เช่น ใช้สำหรับตรวจห้องน้ำทุกอาคาร">
+        </div>
+        <div class="questions-builder-head">
+          <label>รายการคำถาม (<span id="builderQuestionCount">0</span> ข้อ)</label>
+          <button type="button" id="addQuestionRowBtn" class="btn-outline-sm"><i class="fa-solid fa-plus"></i> เพิ่มข้อคำถาม</button>
+        </div>
+        <div id="builderQuestionsList" class="builder-questions-list"></div>
+        <div class="modal-footer-btns">
+          <button type="button" class="btn-secondary" data-close-modal="formBuilderModal">ยกเลิก</button>
+          <button type="submit" class="btn-primary">บันทึกชุดแบบประเมิน</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 3: แสดง QR Code & ลิงก์ทดสอบประจำจุด -->
+  <div id="qrPreviewModal" class="modal-backdrop" hidden>
+    <div class="modal-sheet">
+      <div class="modal-sheet-header">
+        <h3 id="qrPreviewTitle">QR Code ประจำจุด</h3>
+        <button type="button" class="modal-close-btn" data-close-modal="qrPreviewModal"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="qr-preview-body">
+        <div class="qr-box-frame">
+          <img id="qrPreviewImg" src="" alt="QR Code ประจำจุด">
+        </div>
+        <p id="qrPreviewMeta" class="qr-meta-text"></p>
+        <div class="qr-url-box">
+          <input type="text" id="qrPreviewUrl" readonly class="input-text">
+          <button type="button" id="copyQrUrlBtn" class="btn-outline-sm"><i class="fa-regular fa-copy"></i> คัดลอกลิงก์</button>
+        </div>
+        <button type="button" id="testScanNowBtn" class="btn-primary btn-full" style="margin-top:12px;">
+          <i class="fa-solid fa-mobile-screen"></i> จำลองเปิดมุมมอง User ที่สแกน QR จุดนี้
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: เพิ่ม / แก้ไข แม่บ้าน (รองรับแนบรูปหน้าแม่บ้าน) -->
+  <div id="staffModal" class="modal-backdrop" hidden>
+    <div class="modal-sheet">
+      <div class="modal-sheet-header">
+        <h3 id="staffModalTitle">เพิ่มข้อมูลแม่บ้าน</h3>
+        <button type="button" class="modal-close-btn" data-close-modal="staffModal"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form id="staffForm">
+        <input type="hidden" id="staffEditId">
+
+        <!-- ส่วนอัปโหลดรูปภาพใบหน้าแม่บ้าน -->
+        <div class="staff-avatar-upload-box">
+          <div class="staff-avatar-preview-ring">
+            <img id="staffPhotoPreviewImg" src="" alt="รูปโปรไฟล์แม่บ้าน" hidden>
+            <div id="staffPhotoPlaceholder" class="staff-avatar-placeholder">
+              <i class="fa-solid fa-user-nurse"></i>
+            </div>
+          </div>
+          <div class="staff-avatar-upload-controls">
+            <label for="staffPhotoInput" class="btn-outline-sm staff-photo-upload-btn">
+              <i class="fa-solid fa-camera"></i> เลือกรูปใบหน้าแม่บ้าน
+            </label>
+            <input type="file" id="staffPhotoInput" accept="image/*" class="photo-file-input">
+            <button type="button" id="removeStaffPhotoBtn" class="btn-danger-sm" hidden>
+              <i class="fa-solid fa-trash"></i> ลบรูปภาพ
+            </button>
+            <span class="staff-photo-hint">รองรับไฟล์ภาพ JPG, PNG (ระบบจะย่อขนาดอัตโนมัติเพื่อบันทึกในเครื่อง)</span>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="staffNameInput">ชื่อ - นามสกุล *</label>
+          <input type="text" id="staffNameInput" class="input-text" placeholder="เช่น คุณสุดา จิตร์อารี" required>
+        </div>
+        <div class="field-group">
+          <label for="staffPhoneInput">เบอร์โทรติดต่อ</label>
+          <input type="tel" id="staffPhoneInput" class="input-text" placeholder="เช่น 08X-XXX-XXXX">
+        </div>
+        <div class="field-group">
+          <label for="staffAreaInput">พื้นที่ที่รับผิดชอบ</label>
+          <input type="text" id="staffAreaInput" class="input-text" placeholder="เช่น อาคาร A ชั้น 1 และห้องน้ำส่วนกลาง">
+        </div>
+        <div class="field-group">
+          <label for="staffNoteInput">หมายเหตุ</label>
+          <textarea id="staffNoteInput" class="input-text" rows="2" placeholder="รายละเอียดเพิ่มเติม (ถ้ามี)"></textarea>
+        </div>
+        <div class="modal-footer-btns" style="justify-content:space-between;">
+          <button type="button" id="openStaffAttendanceBtn" class="btn-outline-sm" hidden><i class="fa-solid fa-calendar-days"></i> รายละเอียดการทำงาน</button>
+          <span style="flex:1"></span>
+          <button type="button" class="btn-secondary" data-close-modal="staffModal">ยกเลิก</button>
+          <button type="submit" class="btn-primary"><i class="fa-solid fa-floppy-disk"></i> บันทึกข้อมูล</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: รายละเอียดปฏิทินการทำงานแม่บ้าน -->
+  <div id="staffAttendanceModal" class="modal-backdrop" hidden>
+    <div class="modal-sheet modal-sheet-tall attendance-sheet">
+      <div class="modal-sheet-header">
+        <h3 id="staffAttendanceTitle">รายละเอียดการทำงาน</h3>
+        <button type="button" class="modal-close-btn" data-close-modal="staffAttendanceModal"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="attendance-legend">
+        <span><i class="attendance-dot present"></i> มาทำงาน</span>
+        <span><i class="attendance-dot leave"></i> ลา</span>
+        <span><i class="attendance-dot absent"></i> ขาดงาน</span>
+      </div>
+      <div class="attendance-month-nav">
+        <button type="button" id="attendancePrevMonth" class="btn-outline-sm" aria-label="เดือนก่อน"><i class="fa-solid fa-chevron-left"></i></button>
+        <strong id="attendanceMonthLabel"></strong>
+        <button type="button" id="attendanceNextMonth" class="btn-outline-sm" aria-label="เดือนถัดไป"><i class="fa-solid fa-chevron-right"></i></button>
+      </div>
+      <div class="attendance-summary" id="attendanceSummary"></div>
+      <div class="attendance-calendar" id="attendanceCalendar"></div>
+      <div class="attendance-editor" id="attendanceEditor">
+        <strong id="attendanceSelectedDate">เลือกวันที่ต้องการแก้ไข</strong>
+        <div class="attendance-actions">
+          <button type="button" class="attendance-status-btn present" data-attendance-status="present">มาทำงาน</button>
+          <button type="button" class="attendance-status-btn leave" data-attendance-status="leave">ลา</button>
+          <button type="button" class="attendance-status-btn absent" data-attendance-status="absent">ขาดงาน</button>
+        </div>
+        <div class="attendance-replacement-field">
+          <label for="attendanceReplacementSelect">แม่บ้านที่มาทำงานแทน <span>(ไม่บังคับ)</span></label>
+          <select id="attendanceReplacementSelect" class="input-text"><option value="">ไม่ระบุผู้ทำงานแทน</option></select>
+          <p class="attendance-hint">หากเลือกผู้ทำงานแทน ระบบจะเปลี่ยนผู้รับผิดชอบของจุดประเมินที่มอบหมายให้แม่บ้านท่านนี้โดยอัตโนมัติในวันที่เลือก และผลประเมินใหม่จะเป็นของผู้ทำงานแทน</p>
+        </div>
+        <button type="button" id="saveAttendanceChangeBtn" class="btn-primary attendance-save-btn"><i class="fa-solid fa-floppy-disk"></i> ยืนยันบันทึกข้อมูล</button>
+        <p class="attendance-hint">ค่าเริ่มต้นของทุกวันคือมาทำงาน หากมีการลา/ขาดงาน ผู้ดูแลระบบสามารถเลือกวันที่แล้วแก้ไขสถานะได้</p>
+      </div>
+      <div class="modal-footer-btns">
+        <button type="button" id="backToStaffEditBtn" class="btn-secondary"><i class="fa-solid fa-arrow-left"></i> กลับไปแก้ไขข้อมูลแม่บ้าน</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 5: ดูรายละเอียดผลประเมินรายครั้ง (แสดงรูปหน้าแม่บ้านผู้รับผิดชอบ) -->
+  <div id="evalDetailModal" class="modal-backdrop" hidden>
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-sheet-header">
+        <h3 id="evalDetailTitle">รายละเอียดผลประเมิน</h3>
+        <button type="button" class="modal-close-btn" data-close-modal="evalDetailModal"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div id="evalDetailBody" class="eval-detail-body"></div>
+    </div>
+  </div>
+
+  <!-- MODAL 6: หน้าตรวจสอบจุดที่ต้องปรับปรุง -->
+  <div id="inspectIssuesModal" class="modal-backdrop" hidden>
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-sheet-header" style="background:#fef2f2; border-bottom-color:#fecaca;">
+        <h3 style="color:#991b1b;"><i class="fa-solid fa-triangle-exclamation"></i> ตรวจสอบจุดที่ต้องปรับปรุง</h3>
+        <button type="button" class="modal-close-btn" data-close-modal="inspectIssuesModal"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div id="inspectIssuesBody" class="eval-detail-body"></div>
+    </div>
+  </div>
+
+  <!-- MODAL 7: กล่องยืนยันกันพลาด ก่อนกด "แก้ไขเรียบร้อย" -->
+  <div id="confirmResolveModal" class="modal-backdrop modal-backdrop-top" hidden>
+    <div class="modal-sheet confirm-dialog-sheet">
+      <div class="confirm-dialog-icon">
+        <i class="fa-solid fa-triangle-exclamation"></i>
+      </div>
+      <h3 class="confirm-dialog-title">ยืนยันการแก้ไขปัญหาเรียบร้อยแล้วหรือไม่?</h3>
+      <p class="confirm-dialog-desc">
+        ได้รับการแก้ไขเรียบร้อย<strong>จริง ๆ แล้วใช่ไหม?</strong><br>
+        หากกดยืนยันแล้ว รายการนี้จะถูกปลดออกจากรายการแจ้งเตือนเร่งด่วนทันที และ<strong>ไม่สามารถกดยกเลิกหรือย้อนกลับได้</strong>
+      </p>
+      <div id="confirmResolveSummary" class="confirm-resolve-summary"></div>
+      <div class="confirm-dialog-actions">
+        <button type="button" id="cancelConfirmResolveBtn" class="btn-secondary">
+          <i class="fa-solid fa-xmark"></i> ยังไม่แน่ใจ / ยกเลิก
+        </button>
+        <button type="button" id="proceedConfirmResolveBtn" class="btn-confirm-green">
+          <i class="fa-solid fa-check-double"></i> ยืนยัน แก้ไขเรียบร้อยจริง ๆ
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toastNotification" class="toast-pill" hidden>
+    <i class="fa-solid fa-circle-check"></i> <span id="toastMessageText">บันทึกเรียบร้อย</span>
+  </div>
+
+  <script src="js/seed-data.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
