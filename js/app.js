@@ -669,6 +669,7 @@
         "พื้นที่ไม่ระบุ";
       const locZone = (loc && loc.zone) || ev.zone || ev.buildingName || "-";
       const isSelected = selectedEvalIds.has(ev.id);
+      const rating = getRatingLabelByAvg(Number(ev.avgScore));
       return `
         <article class="history-card ${isSelected ? "selected" : ""}" data-eval-id="${ev.id}">
           <div class="history-card-top">
