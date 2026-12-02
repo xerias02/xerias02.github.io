@@ -661,23 +661,21 @@
     wrap.innerHTML = list
       .map((ev) => {
         const loc = AppStore.getLocationById(ev.locationId);
-        const members = getTeamMembersForEval(ev);
-        const rating = getRatingLabelByAvg(Number(ev.avgScore));
-        const isSelected = selectedEvalIds.has(ev.id);
-        const avatarMini = renderTeamAvatarsHtml(members, 3);
-
-        return `
-          <article class="history-card ${isSelected ? "selected" : ""}" data-eval-id="${ev.id}">
-            <div class="history-card-top">
-              <div>
-                <div style="font-size:12px;color:#0f766e;font-weight:600;">${ev.id} · ${loc ? loc.zone : "-"}</div>
-                <strong style="font-size:15px;">${loc ? loc.name : "พื้นที่ไม่ระบุ"}</strong>
-              </div>
-              <span class="score-badge-pill ${rating.cls}">${Number(ev.avgScore).toFixed(2)} · ${rating.text}</span>
+      const locName =
+        (loc && (loc.name || loc.title || loc.label)) ||
+        ev.locationName ||
+        ev.location_name ||
+        ev.areaName ||
+        "พื้นที่ไม่ระบุ";
+      const locZone = (loc && loc.zone) || ev.zone || ev.buildingName || "-";
+      return `
+        <article class="history-card ${isSelected ? "selected" : ""}" data-eval-id="${ev.id}">
+          <div class="history-card-top">
+            <div>
+              <div style="font-size:12px;color:#0f766e;font-weight:600;">${ev.id} · ${locZone}</div>
+              <strong style="font-size:15px;">${locName}</strong>
             </div>
-            <div class="history-card-staff-row">
-              ${avatarMini}
-              <span style="flex:1;min-width:0;">${members.length > 1 ? `ทีม (${members.length} คน): ` : "ผู้รับผิดชอบ: "}<strong>${formatTeamNames(members)}</strong></span>
+            <span class="score-badge-pill ${rating.cls}">${Number(ev.avgScore).toFixed(2)} · ${rating.text}</span>
               <span style="margin-left:auto;white-space:nowrap;">${formatThaiDateTime(ev.timestamp)}</span>
             </div>
             ${ev.comment ? `<div style="margin-top:6px;font-size:12.5px;color:#475569;"><i class="fa-regular fa-comment"></i> ${ev.comment}</div>` : ""}
@@ -842,6 +840,12 @@
       body.innerHTML = unresolved
         .map((ev) => {
           const loc = AppStore.getLocationById(ev.locationId);
+          const locName =
+            (loc && (loc.name || loc.title || loc.label)) ||
+            ev.locationName ||
+            ev.location_name ||
+            ev.areaName ||
+            "พื้นที่ไม่ระบุ";
           const members = getTeamMembersForEval(ev);
           const lowQuestions = ev.answers.filter((a) => Number(a.score) <= 2);
           const avatarHtml = renderTeamAvatarsHtml(members, 3);
@@ -851,7 +855,7 @@
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
                 <div>
                   <span style="font-size:11.5px;font-weight:600;color:#dc2626;">${ev.id} · ${formatThaiDateTime(ev.timestamp)}</span>
-                  <h4 style="margin:2px 0;font-size:15.5px;">${loc ? loc.name : "พื้นที่ไม่ระบุ"}</h4>
+                  <h4 style="margin:2px 0;font-size:15.5px;">${locName}</h4>
                 </div>
                 <span class="score-badge-pill score-poor">${Number(ev.avgScore).toFixed(2)} คะแนน</span>
               </div>
