@@ -671,7 +671,6 @@
       const isSelected = selectedEvalIds.has(ev.id);
       return `
         <article class="history-card ${isSelected ? "selected" : ""}" data-eval-id="${ev.id}">
-        <article class="history-card ${isSelected ? "selected" : ""}" data-eval-id="${ev.id}">
           <div class="history-card-top">
             <div>
               <div style="font-size:12px;color:#0f766e;font-weight:600;">${ev.id} · ${locZone}</div>
