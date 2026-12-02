@@ -112,14 +112,14 @@ window.CloudSync = {
     if (!sbClient) return null;
     const { data, error } = await sbClient
       .from("evaluations")
-      .select("payload, updated_at, created_at")
+      .select("payload, created_at")
       .eq("id", "SYSTEM_STATE_SYNC")
       .maybeSingle();
 
     if (error || !data || !data.payload || !data.payload.state) return null;
     return {
       state: data.payload.state,
-      updatedAt: data.payload.timestamp || data.updated_at || data.created_at || ""
+      updatedAt: data.payload.timestamp || data.created_at || ""
     };
   },
 
