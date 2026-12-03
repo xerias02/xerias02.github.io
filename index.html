@@ -148,7 +148,7 @@
         <p>บันทึกผลการประเมินเข้าสู่ระบบเรียบร้อยแล้ว ขอบคุณที่ร่วมพัฒนาคุณภาพพื้นที่</p>
         <div id="successSummaryCard" class="success-detail-card"></div>
 
-        <div id="successAdminActions" class="success-actions-row" hidden>
+        <div id="successAdminActions" class="success-actions-row">
           <button type="button" id="evalAnotherSpotBtn" class="btn-secondary">
             <i class="fa-solid fa-rotate-right"></i> ประเมินจุดอื่นต่อ
           </button>
@@ -303,18 +303,6 @@
           </div>
         </div>
         <div id="lowAreasLegendTags" class="low-areas-tags-grid"></div>
-      </div>
-
-      <div class="chart-card">
-        <div class="chart-card-head">
-          <div>
-            <h3><i class="fa-solid fa-chart-line text-primary"></i> ภาพรวมคะแนนเฉลี่ยความสะอาดรายวัน</h3>
-            <p class="chart-helper-desc">นำคะแนนประเมินของทุกจุดในแต่ละวันมาเฉลี่ยรวมกัน เพื่อดูว่ามาตรฐานความสะอาดดีขึ้นหรือลดลง</p>
-          </div>
-        </div>
-        <div class="chart-canvas-wrap">
-          <canvas id="trendLineChart"></canvas>
-        </div>
       </div>
 
       <div class="rank-grid-2col">
@@ -473,18 +461,19 @@
           <label for="locNameInput">ชื่อจุดสแกน / สถานที่ *</label>
           <input type="text" id="locNameInput" class="input-text" placeholder="เช่น ห้องน้ำหญิง อาคาร 1 ชั้น 2" required>
         </div>
-        <div class="field-group">
-          <label for="locBuildingSelect">อาคาร / อาคารสถานที่ *</label>
-          <input type="text" id="locBuildingSelect" class="input-text" list="buildingOptionsList" placeholder="เลือกอาคารเดิม หรือพิมพ์ชื่ออาคารใหม่ เช่น อาคาร E" autocomplete="off" required>
-          <datalist id="buildingOptionsList"></datalist>
-          <small class="field-hint">พิมพ์ชื่ออาคารใหม่ได้ทันที ระบบจะบันทึกไว้เป็นตัวเลือกสำหรับครั้งถัดไป</small>
-        </div>
-        <div class="field-group">
-          <label for="locZoneInput">ประเภทพื้นที่ / โซน *</label>
-          <input type="text" id="locZoneInput" class="input-text" list="zoneOptionsList" placeholder="เลือกโซนเดิม หรือพิมพ์โซนใหม่ เช่น ห้องประชุมใหญ่" autocomplete="off" required>
-          <datalist id="zoneOptionsList"></datalist>
-          <small class="field-hint">เพิ่มชื่อโซนใหม่ได้อย่างอิสระ เช่น ห้องประชุม ลานกิจกรรม หรืออาคารจอดรถ</small>
-        </div>
+       <div class="field-group">
+        <label for="locBuildingSelect">อาคารสถานที่ (พื้นที่/อาคารหลักที่มีหลายจุดย่อย) *</label>
+        <input type="text" id="locBuildingSelect" class="input-text" list="buildingOptionsList" placeholder="เลือกอาคารหรือพิมพ์ชื่ออาคารหลัก เช่น อาคาร 1" autocomplete="off" required>
+        <datalist id="buildingOptionsList"></datalist>
+        <small class="field-hint">ระบุอาคารหรือพื้นที่หลักที่มีหลายจุดย่อยภายใน เช่น อาคารเรียน อาคารสำนักงาน หรือโซนหลัก</small>
+      </div>
+      <div class="field-group">
+        <label for="locZoneInput">ประเภท *</label>
+        <input type="text" id="locZoneInput" class="input-text" list="zoneOptionsList" placeholder="เลือกหรือพิมพ์ประเภท เช่น ห้องน้ำ, ห้องเรียน, ทางเดิน, โรงอาหาร" autocomplete="off" required>
+        <datalist id="zoneOptionsList"></datalist>
+        <small class="field-hint">เลือกหมวดหมู่ประเภทพื้นที่ เช่น ห้องน้ำ ห้องเรียน ทางเดิน โรงอาหาร เพื่อใช้กรองในหน้าเลือกจุดประเมิน</small>
+      </div>
+
         <div class="field-group">
           <label for="locFormSelect">จับคู่ชุดแบบประเมิน *</label>
           <select id="locFormSelect" class="input-select" required></select>
