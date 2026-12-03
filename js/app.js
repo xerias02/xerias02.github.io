@@ -13,7 +13,7 @@
   let selectedLocationStaffIds = [];
 
   let currentZoneFilter = "ALL";
-  let currentPeriodFilter = "all";
+  let currentPeriodFilter = "thisMonth";
   let isMultiSelectMode = false;
   let selectedEvalIds = new Set();
 
@@ -213,15 +213,17 @@
     const state = AppStore.getState();
     const searchVal = (document.getElementById("spotSearchInput").value || "").trim().toLowerCase();
 
-    const zones = ["ALL", ...new Set(state.locations.map((l) => l.zone))];
-    const chipsWrap = document.getElementById("spotZoneFilterChips");
-    chipsWrap.innerHTML = zones
-      .map((z) => {
-        const label = z === "ALL" ? "ทุกพื้นที่" : z;
-        const active = currentZoneFilter === z ? "active" : "";
-        return `<button type="button" class="zone-chip ${active}" data-zone="${z}">${label}</button>`;
-      })
-      .join("");
+    const defaultTypes = ["ห้องน้ำ", "ห้องเรียน", "ทางเดิน", "โรงอาหาร"];
+  const locationTypes = state.locations.map((l) => l.zone).filter(Boolean);
+  const zones = ["ALL", ...new Set([...defaultTypes, ...locationTypes])];
+  const chipsWrap = document.getElementById("spotZoneFilterChips");
+  chipsWrap.innerHTML = zones
+    .map((z) => {
+      const label = z === "ALL" ? "ทุกประเภท" : `ประเภท: ${z}`;
+      const active = currentZoneFilter === z ? "active" : "";
+      return `<button type="button" class="zone-chip ${active}" data-zone="${z}">${label}</button>`;
+    })
+    .join("");
 
     chipsWrap.querySelectorAll(".zone-chip").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -495,11 +497,12 @@
       if (staffId && !memberIds.includes(staffId) && ev.staffId !== staffId) return false;
 
       if (currentPeriodFilter === "today" && d < startOfToday) return false;
-      if (currentPeriodFilter === "yesterday" && (d < startOfYesterday || d >= startOfToday)) return false;
-      if (currentPeriodFilter === "7d" && d < sevenDaysAgo) return false;
-      if (currentPeriodFilter === "thisMonth") {
-        if (d.getMonth() !== now.getMonth() || d.getFullYear() !== now.getFullYear()) return false;
-      }
+    if (currentPeriodFilter === "yesterday" && (d < startOfYesterday || d >= startOfToday)) return false;
+    if (currentPeriodFilter === "thisMonth") {
+      if (d.getMonth() !== now.getMonth() || d.getFullYear() !== now.getFullYear()) return false;
+    } else if (currentPeriodFilter !== "custom") {
+      return false;
+    }
       if (currentPeriodFilter === "custom") {
         const isoDate = d.toISOString().slice(0, 10);
         const isoMonth = d.toISOString().slice(0, 7);
@@ -531,9 +534,10 @@
   }
 
   function renderReportsView() {
-    updateNeedsFixBanner();
-    populateReportFilterDropdowns();
-    const list = getFilteredEvaluations();
+  syncPeriodChipsUI();
+  updateNeedsFixBanner();
+  populateReportFilterDropdowns();
+  const list = getFilteredEvaluations();
 
     const count = list.length;
     const avg = count ? (list.reduce((s, e) => s + Number(e.avgScore), 0) / count).toFixed(2) : "-";
@@ -549,7 +553,23 @@
 
     renderChartsAndRanks(list);
     renderHistoryCards(list);
+  }function syncPeriodChipsUI() {
+  document.querySelectorAll(".period-chip").forEach((chip) => {
+    const p = chip.dataset.period;
+    if (p === "all") {
+      chip.classList.add("hidden");
+      chip.style.display = "none";
+    } else {
+      chip.classList.remove("hidden");
+      chip.style.display = "";
+      chip.classList.toggle("active", p === currentPeriodFilter);
+    }
+  });
+  const customBox = document.getElementById("customDateRangeBox");
+  if (customBox) {
+    customBox.hidden = currentPeriodFilter !== "custom";
   }
+}
 
   function renderChartsAndRanks(list) {
     const state = AppStore.getState();
@@ -567,90 +587,171 @@
       })
       .filter((item) => item.avg !== null);
 
-    const lowItems = [...locStats].filter((i) => i.avg < 3.2).sort((a, b) => a.avg - b.avg);
-    document.getElementById("lowChartBarCountBadge").textContent = `${lowItems.length} จุด`;
+   const lowItems = [...locStats].filter((i) => i.avg < 3.2).sort((a, b) => a.avg - b.avg);
+  document.getElementById("lowChartBarCountBadge").textContent = `${getUnresolvedEvaluations().length} จุด`;
 
-    const tagsEl = document.getElementById("lowAreasLegendTags");
-    tagsEl.innerHTML = lowItems.length
-      ? lowItems.map((i) => `<span class="low-tag-pill">${i.loc.name}: <strong>${i.avg.toFixed(2)}</strong></span>`).join("")
-      : `<span style="font-size:12.5px;color:#15803d;"><i class="fa-solid fa-circle-check"></i> ทุกพื้นที่มีคะแนนเฉลี่ย ≥ 3.20</span>`;
+  const tagsEl = document.getElementById("lowAreasLegendTags");
+  if (tagsEl) tagsEl.innerHTML = "";
+  const ctxArea = document.getElementById("areaComparisonChart").getContext("2d");
+  if (areaChartInstance) areaChartInstance.destroy();
+  const chartSource = [...locStats].sort((a, b) => a.avg - b.avg);
 
-    const ctxArea = document.getElementById("areaComparisonChart").getContext("2d");
-    if (areaChartInstance) areaChartInstance.destroy();
-    const chartSource = lowItems.length ? lowItems : [...locStats].sort((a, b) => a.avg - b.avg).slice(0, 5);
-
-    areaChartInstance = new Chart(ctxArea, {
-      type: "bar",
-      data: {
-        labels: chartSource.map((i) => i.loc.code),
-        datasets: [
-          {
-            label: "คะแนนเฉลี่ยทีม (เต็ม 4.00)",
-            data: chartSource.map((i) => Number(i.avg.toFixed(2))),
-            backgroundColor: chartSource.map((i) => (i.avg < 2.5 ? "#ef4444" : i.avg < 3.2 ? "#f59e0b" : "#10b981")),
-            borderRadius: 8,
-            maxBarThickness: 38
+  areaChartInstance = new Chart(ctxArea, {
+    type: "bar",
+    data: {
+      labels: chartSource.map((i) => i.loc.name),
+      datasets: [
+        {
+          label: "คะแนนเฉลี่ยพื้นที่ (เต็ม 4.00)",
+          data: chartSource.map((i) => Number(i.avg.toFixed(2))),
+          backgroundColor: chartSource.map((i) => (i.avg < 2.5 ? "#ef4444" : i.avg < 3.2 ? "#f59e0b" : "#10b981")),
+          borderRadius: 8,
+          maxBarThickness: 38
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: { y: { min: 0, max: 4 } },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => {
+              const item = chartSource[ctx.dataIndex];
+              const count = item ? item.count : 0;
+              return `เฉลี่ย ${Number(ctx.parsed.y).toFixed(2)} / 4.00 (${count} ครั้ง)`;
+            }
           }
-        ]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: { y: { min: 0, max: 4 } },
-        plugins: { legend: { display: false } }
+        }
       }
-    });
+    }
+  });
 
-    const dayMap = {};
-    [...list].reverse().forEach((ev) => {
-      const key = new Date(ev.timestamp).toLocaleDateString("th-TH", { day: "numeric", month: "short" });
-      if (!dayMap[key]) dayMap[key] = [];
-      dayMap[key].push(Number(ev.avgScore));
-    });
-    const trendLabels = Object.keys(dayMap);
-    const trendValues = trendLabels.map((k) =>
-      Number((dayMap[k].reduce((a, b) => a + b, 0) / dayMap[k].length).toFixed(2))
-    );
-
-    const ctxTrend = document.getElementById("trendLineChart").getContext("2d");
-    if (trendChartInstance) trendChartInstance.destroy();
-    trendChartInstance = new Chart(ctxTrend, {
-      type: "line",
-      data: {
-        labels: trendLabels,
-        datasets: [
-          {
-            label: "คะแนนเฉลี่ยรายวัน",
-            data: trendValues,
-            borderColor: "#0f766e",
-            backgroundColor: "rgba(15, 118, 110, 0.14)",
-            fill: true,
-            tension: 0.35
-          }
-        ]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: { y: { min: 0, max: 4 } },
-        plugins: { legend: { display: false } }
-      }
-    });
 
     const sortedAsc = [...locStats].sort((a, b) => a.avg - b.avg);
-    const sortedDesc = [...locStats].sort((a, b) => b.avg - a.avg);
+  const sortedDesc = [...locStats].sort((a, b) => b.avg - a.avg);
 
-    document.getElementById("lowestAreasList").innerHTML = sortedAsc
-      .slice(0, 3)
-      .map((i) => `<div class="rank-item"><span>${i.loc.name}</span><strong class="text-danger">${i.avg.toFixed(2)}</strong></div>`)
-      .join("") || `<div style="font-size:13px;color:#64748b;">ไม่มีข้อมูล</div>`;
+  const renderRankCard = (item, scoreClass) =>
+    `<div class="rank-item rank-clickable" data-loc-id="${item.loc.id}" title="คลิกเพื่อดูรายละเอียด" style="cursor:pointer;"><span>${item.loc.name} (${item.count} ครั้ง)</span><strong class="${scoreClass}">${item.avg.toFixed(2)}</strong></div>`;
 
-    document.getElementById("highestAreasList").innerHTML = sortedDesc
-      .slice(0, 3)
-      .map((i) => `<div class="rank-item"><span>${i.loc.name}</span><strong class="text-green">${i.avg.toFixed(2)}</strong></div>`)
-      .join("") || `<div style="font-size:13px;color:#64748b;">ไม่มีข้อมูล</div>`;
+  const lowestEl = document.getElementById("lowestAreasList");
+  lowestEl.innerHTML = sortedAsc.map((i) => renderRankCard(i, "text-danger")).join("") || `<div style="font-size:13px;color:#64748b">ไม่มีข้อมูล</div>`;
+  lowestEl.style.maxHeight = "220px";
+  lowestEl.style.overflowY = "auto";
+
+  const highestEl = document.getElementById("highestAreasList");
+  if (highestEl) {
+    highestEl.innerHTML = sortedDesc.map((i) => renderRankCard(i, "text-success")).join("") || '<div style="font-size:13px;color:#64748b">ไม่มีข้อมูล</div>';
+    highestEl.style.maxHeight = "220px";
+    highestEl.style.overflowY = "auto";
   }
 
+  document.querySelectorAll(".rank-clickable").forEach((el) => {
+    el.addEventListener("click", () => {
+      const targetLocId = el.dataset.locId;
+      const locObj = AppStore.getLocationById(targetLocId);
+      const locEvals = list.filter((ev) => ev.locationId === targetLocId);
+      const avgVal = locEvals.length
+        ? (locEvals.reduce((sum, ev) => sum + Number(ev.avgScore), 0) / locEvals.length).toFixed(2)
+        : "0.00";
+      const locName = (locObj && (locObj.name || locObj.title || locObj.label)) || targetLocId;
+      const locZone = (locObj && (locObj.zone || locObj.buildingName)) || "";
+
+      const membersMap = new Map();
+      locEvals.forEach((ev) => {
+        getTeamMembersForEval(ev).forEach((m) => {
+          if (m && (m.id || m.name)) {
+            membersMap.set(m.id || m.name, m);
+          }
+        });
+      });
+      if (!membersMap.size && locObj && Array.isArray(locObj.assignedMaids)) {
+        locObj.assignedMaids.forEach((id) => {
+          const m = AppStore.getMaidById ? AppStore.getMaidById(id) : null;
+          if (m) membersMap.set(m.id || m.name, m);
+        });
+      }
+      const members = Array.from(membersMap.values());
+      const respLabel = members.length >= 2 ? "แม่บ้านผู้รับผิดชอบ (ทีม)" : "แม่บ้านผู้รับผิดชอบ";
+      const membersHtml = members.length
+        ? members
+            .map((m) => {
+              const avatar = m.avatar || m.photo || m.photoUrl || "";
+              const imgTag = avatar
+                ? `<img src="${avatar}" alt="${m.name || ""}" style="width:40px;height:40px;border-radius:999px;object-fit:cover;border:1px solid #cbd5e1;flex-shrink:0;">`
+                : `<div style="width:40px;height:40px;border-radius:999px;background:#e2e8f0;color:#334155;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex-shrink:0;">${(m.name || "M").slice(0, 1)}</div>`;
+              return `<div style="display:flex;align-items:center;gap:10px;padding:6px 8px;background:#f8fafc;border-radius:8px;">${imgTag}<span style="font-size:13px;font-weight:600;color:#0f172a;">${m.name || "ไม่ระบุชื่อ"}</span></div>`;
+            })
+            .join("")
+        : `<div style="font-size:12px;color:#64748b;">ไม่พบข้อมูลแม่บ้านที่รับผิดชอบ</div>`;
+
+      const historyHtml = locEvals.length
+        ? locEvals
+            .slice(0, 8)
+            .map((ev) => {
+              const dt = formatThaiDateTime ? formatThaiDateTime(ev.timestamp) : new Date(ev.timestamp).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" });
+              const evMembers = getTeamMembersForEval(ev);
+              const whoText = formatTeamNames(evMembers);
+              const noteText = ev.comment ? `<div style="font-size:12px;color:#475569;margin-top:2px;">หมายเหตุ: ${ev.comment}</div>` : "";
+              return `<div style="padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;background:#ffffff;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <span style="font-size:12px;color:#475569;">${dt}</span>
+                  <strong style="font-size:13px;color:#0f766e;">${Number(ev.avgScore).toFixed(2)} / 4.00</strong>
+                </div>
+                <div style="font-size:12px;color:#334155;margin-top:3px;">${whoText}</div>
+                ${noteText}
+              </div>`;
+            })
+            .join("")
+        : `<div style="font-size:12px;color:#64748b;">ไม่มีประวัติการประเมิน</div>`;
+
+      const oldModal = document.getElementById("rankDetailModal");
+      if (oldModal) oldModal.remove();
+
+      const modal = document.createElement("div");
+      modal.id = "rankDetailModal";
+      modal.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;";
+      modal.innerHTML = `
+        <div style="background:#ffffff;width:100%;max-width:460px;max-height:85vh;overflow-y:auto;border-radius:14px;padding:18px;box-shadow:0 20px 45px rgba(15,23,42,0.25);">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:1px solid #e2e8f0;padding-bottom:12px;">
+            <div>
+              <div style="font-size:16px;font-weight:700;color:#0f172a;">${locName}</div>
+              ${locZone ? `<div style="font-size:12px;color:#64748b;margin-top:2px;">${locZone}</div>` : ""}
+            </div>
+            <button type="button" id="closeRankDetailModalBtn" style="border:none;background:#f1f5f9;color:#334155;width:30px;height:30px;border-radius:8px;cursor:pointer;font-size:16px;line-height:1;">✕</button>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;">
+            <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px;">
+              <div style="font-size:11px;color:#15803d;">คะแนนเฉลี่ย</div>
+              <div style="font-size:18px;font-weight:700;color:#166534;">${avgVal} <span style="font-size:12px;font-weight:400;">/ 4.00</span></div>
+            </div>
+            <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:10px;">
+              <div style="font-size:11px;color:#1d4ed8;">จำนวนครั้งที่ประเมิน</div>
+              <div style="font-size:18px;font-weight:700;color:#1e40af;">${locEvals.length} <span style="font-size:12px;font-weight:400;">ครั้ง</span></div>
+            </div>
+          </div>
+          <div style="margin-top:14px;">
+            <div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:6px;">${respLabel}</div>
+            <div style="display:flex;flex-direction:column;gap:6px;">${membersHtml}</div>
+          </div>
+          <div style="margin-top:14px;">
+            <div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:6px;">ประวัติการประเมินล่าสุด</div>
+            <div style="display:flex;flex-direction:column;gap:8px;">${historyHtml}</div>
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(modal);
+      const closeModal = () => modal.remove();
+      document.getElementById("closeRankDetailModalBtn").addEventListener("click", closeModal);
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) closeModal();
+      });
+    });
+  });
+}
   function renderHistoryCards(list) {
     const wrap = document.getElementById("historyCardsList");
     if (!list.length) {
@@ -741,50 +842,57 @@
 
     document.getElementById("evalDetailTitle").textContent = `รายละเอียดผลประเมินทีม (${ev.id})`;
 
-    const teamMembersHtml = members.length
-      ? members
-          .map(
-            (m) => `
-              <div class="detail-team-member-row">
-                ${
-                  m.photo
-                    ? `<img src="${m.photo}" alt="${m.name}" class="detail-staff-photo">`
-                    : `<div class="detail-staff-photo-placeholder"><i class="fa-solid fa-user-nurse"></i></div>`
-                }
-                <div style="min-width:0;flex:1;">
-                  <div style="font-size:15.5px;font-weight:700;color:#0f172a;">${m.name}</div>
-                  <div style="font-size:12.5px;color:#475569;">${m.note || "สมาชิกทีมดูแลความสะอาดพื้นที่นี้"}</div>
-                </div>
-              </div>
-            `
-          )
-          .join("")
-      : `<div style="font-size:14px;color:#475569;">ยังไม่ได้ระบุแม่บ้านในทีม</div>`;
+    const detailHeadingText = members.length >= 2 ? `รายละเอียดผลประเมินทีม (${ev.id})` : `รายละเอียดผลประเมิน (${ev.id})`;
+  document.getElementById("evalDetailTitle").textContent = detailHeadingText;
 
-    const answersHtml = ev.answers
-      .map((a, idx) => {
-        const meta = getScoreMeta(a.score);
-        return `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px;background:#f8fafc;border-radius:10px;margin-bottom:8px;">
-            <span style="font-size:13.5px;"><strong>ข้อ ${idx + 1}:</strong> ${a.question}</span>
-            <span style="background:${meta.badgeBg};color:${meta.badgeColor};font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;white-space:nowrap;">
-              ${a.score} · ${meta.label}
-            </span>
+  const teamMembersHtml = members.length
+    ? members
+        .map(
+          (m) => `
+          <div class="detail-team-member-row">
+            ${
+              m.photo
+                ? `<img src="${m.photo}" alt="${m.name}" class="detail-staff-photo">`
+                : `<div class="detail-staff-photo-placeholder"><i class="fa-solid fa-user-nurse"></i></div>`
+            }
+            <div style="min-width:0;flex:1;">
+              <div style="font-size:15.5px;font-weight:700;color:#0f172a;">${m.name}</div>
+              <div style="font-size:12.5px;color:#475569;">${m.note || (members.length >= 2 ? "สมาชิกทีมดูแลความสะอาดพื้นที่นี้" : "แม่บ้านผู้รับผิดชอบพื้นที่นี้")}</div>
+            </div>
           </div>
-        `;
-      })
-      .join("");
+        `
+        )
+        .join("")
+    : `<div style="font-size:14px;color:#475569;">${members.length >= 2 ? "ยังไม่ได้ระบุแม่บ้านในทีม" : "ยังไม่ได้ระบุแม่บ้านผู้รับผิดชอบ"}</div>`;
 
-    const repListText = Array.isArray(ev.teamReplacements) && ev.teamReplacements.length
-      ? formatReplacementSummary(ev.teamReplacements)
-      : ev.replacementForStaffName || "";
-
-    document.getElementById("evalDetailBody").innerHTML = `
-      <div class="detail-staff-spotlight" style="flex-direction:column;align-items:stretch;gap:10px;">
-        <div style="font-size:12px;color:#0f766e;font-weight:600;">
-          <i class="fa-solid fa-users"></i> สมาชิกทีมผู้รับผิดชอบ ณ วันที่ประเมิน (${members.length} คน)
+  const answersHtml = ev.answers
+    .map((a, idx) => {
+      const meta = getScoreMeta(a.score);
+      return `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px;background:#f8fafc;border-radius:10px;margin-bottom:8px;">
+          <span style="font-size:13.5px;"><strong>ข้อ ${idx + 1}:</strong> ${a.question}</span>
+          <span style="background:${meta.badgeBg};color:${meta.badgeColor};font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;white-space:nowrap;">
+            ${a.score} · ${meta.label}
+          </span>
         </div>
-        ${teamMembersHtml}
+      `;
+    })
+    .join("");
+
+  const repListText = Array.isArray(ev.teamReplacements) && ev.teamReplacements.length
+    ? formatReplacementSummary(ev.teamReplacements)
+    : ev.replacementForStaffName || "";
+
+  const staffSectionLabel = members.length >= 2
+    ? `สมาชิกทีมผู้รับผิดชอบ ณ วันที่ประเมิน (${members.length} คน)`
+    : `แม่บ้านผู้รับผิดชอบ ณ วันที่ประเมิน (${members.length} คน)`;
+
+  document.getElementById("evalDetailBody").innerHTML = `
+    <div class="detail-staff-spotlight" style="flex-direction:column;align-items:stretch;gap:10px;">
+      <div style="font-size:12px;color:#0f766e;font-weight:600;">
+        <i class="fa-solid ${members.length >= 2 ? "fa-users" : "fa-user"}"></i> ${staffSectionLabel}
+      </div>
+      ${teamMembersHtml}
       </div>
       ${repListText ? `<div class="replacement-eval-notice"><strong><i class="fa-solid fa-people-arrows-left-right"></i> มีการปฏิบัติหน้าที่แทน</strong><span>รายละเอียด: ${repListText}</span></div>` : ""}
 
@@ -1376,17 +1484,37 @@
         )
       : null;
 
-    if (matchedQrLoc) {
-      isQrGuestMode = true;
-      isAdminUnlocked = false;
-      updateHeaderRoleUI();
-      openEvaluateForLocation(matchedQrLoc.id, false);
-    } else {
-      updateHeaderRoleUI();
-      updateNeedsFixBanner();
-      renderSpotPicker();
-      switchView("spotPickerView");
-    }
+   if (matchedQrLoc) {
+  isQrGuestMode = true;
+  isAdminUnlocked = false;
+  const bottomNav = document.getElementById("bottomNavBar");
+  if (bottomNav) {
+    bottomNav.classList.add("hidden");
+    bottomNav.style.display = "none";
+  }
+  document.querySelectorAll(".btn-back, .back-btn, #testModeBadge, .test-mode-badge").forEach((el) => {
+    el.classList.add("hidden");
+    el.style.display = "none";
+  });
+  updateHeaderRoleUI();
+  openEvaluateForLocation(matchedQrLoc.id, false);
+} else {
+  isQrGuestMode = false;
+  const bottomNav = document.getElementById("bottomNavBar");
+  if (bottomNav) {
+    bottomNav.classList.remove("hidden");
+    bottomNav.style.display = "";
+  }
+  document.querySelectorAll(".btn-back, .back-btn, #testModeBadge, .test-mode-badge").forEach((el) => {
+    el.classList.remove("hidden");
+    el.style.display = "";
+  });
+  updateHeaderRoleUI();
+  updateNeedsFixBanner();
+  renderSpotPicker();
+  switchView("spotPickerView");
+}
+
 
     if (window.AppStore && typeof window.AppStore.syncFromCloud === "function") {
       try {
@@ -1548,9 +1676,15 @@
     });
 
     document.getElementById("evalAnotherSpotBtn").addEventListener("click", () => {
-      renderSpotPicker();
-      switchView("spotPickerView");
-    });
+  isQrGuestMode = false;
+  currentEvalLocationId = null;
+  window.history.replaceState({}, "", window.location.pathname);
+  document.getElementById("bottomNavBar").classList.remove("hidden");
+  document.getElementById("bottomNavBar").style.display = "";
+  renderSpotPicker();
+  switchView("spotPickerView");
+});
+
 
     document.getElementById("goToReportAfterEvalBtn").addEventListener("click", () => {
       setActiveBottomNav("reports");
@@ -1633,8 +1767,8 @@
 
     document.getElementById("applyReportSearchBtn").addEventListener("click", renderReportsView);
     document.getElementById("resetReportFiltersBtn").addEventListener("click", () => {
-      currentPeriodFilter = "all";
-      document.querySelectorAll(".period-chip").forEach((c) => c.classList.toggle("active", c.dataset.period === "all"));
+     currentPeriodFilter = "thisMonth";
+    syncPeriodChipsUI();
       document.getElementById("customDateRangeBox").hidden = true;
       ["repFilterLocation", "repFilterStaff", "repFilterExactDay", "repFilterMonth", "repFilterDateFrom", "repFilterDateTo", "repFilterTimeFrom", "repFilterTimeTo", "repKeywordSearch"].forEach((id) => {
         document.getElementById(id).value = "";
@@ -1840,6 +1974,114 @@
       openEvaluateForLocation(locId, true);
     });
 
+    const multiSelectBar = document.getElementById("multiSelectActionBar");
+  if (multiSelectBar && !document.getElementById("deleteSelectedEvalsBtn")) {
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.id = "deleteSelectedEvalsBtn";
+    delBtn.textContent = "ลบที่เลือก";
+    delBtn.style.cssText = "background:#dc2626;color:#ffffff;border:none;border-radius:8px;padding:6px 12px;font-size:12.5px;font-weight:600;cursor:pointer;";
+
+    const executeDeleteEvaluations = async (idsToDelete) => {
+      const idSet = new Set(idsToDelete);
+      const state = AppStore.getState();
+      state.evaluations = (state.evaluations || []).filter((ev) => !idSet.has(ev.id));
+      if (typeof AppStore.saveState === "function") {
+        AppStore.saveState(state);
+      }
+
+      if (window.SupabaseSync && typeof window.SupabaseSync.deleteEvaluations === "function") {
+        try {
+          await window.SupabaseSync.deleteEvaluations(idsToDelete);
+        } catch (err) {
+          console.error("Supabase deleteEvaluations error:", err);
+        }
+      } else if (window.SupabaseSync && typeof window.SupabaseSync.deleteEvaluation === "function") {
+        for (const id of idsToDelete) {
+          try {
+            await window.SupabaseSync.deleteEvaluation(id);
+          } catch (err) {
+            console.error("Supabase deleteEvaluation error:", err);
+          }
+        }
+      }
+
+      selectedEvalIds.clear();
+      isMultiSelectMode = false;
+      updateMultiSelectUI();
+      if (typeof renderReportsView === "function") renderReportsView();
+      showToast(`ลบประวัติการประเมิน ${idsToDelete.length} รายการเรียบร้อยแล้ว`);
+    };
+
+    delBtn.addEventListener("click", () => {
+      if (!selectedEvalIds.size) {
+        showToast("กรุณาเลือกรายการประเมินที่ต้องการลบก่อน");
+        return;
+      }
+      const idsToDelete = Array.from(selectedEvalIds);
+
+      const oldConfirm = document.getElementById("confirmDeleteEvalsModal");
+      if (oldConfirm) oldConfirm.remove();
+
+      const modal = document.createElement("div");
+      modal.id = "confirmDeleteEvalsModal";
+      modal.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;";
+      modal.innerHTML = `
+        <div style="background:#ffffff;width:100%;max-width:400px;border-radius:16px;padding:20px;box-shadow:0 20px 45px rgba(15,23,42,0.28);text-align:center;">
+          <div style="width:48px;height:48px;border-radius:999px;background:#fee2e2;color:#dc2626;display:flex;align-items:center;justify-content:center;margin:0 auto 12px;font-size:20px;">
+            <i class="fa-solid fa-trash-can"></i>
+          </div>
+          <div style="font-size:16px;font-weight:700;color:#0f172a;margin-bottom:6px;">ยืนยันการลบประวัติการประเมิน</div>
+          <div style="font-size:13.5px;color:#475569;line-height:1.5;margin-bottom:18px;">
+            คุณต้องการลบประวัติการประเมินที่เลือกจำนวน <strong style="color:#dc2626;">${idsToDelete.length} รายการ</strong> จริงใช่หรือไม่?<br>
+            <span style="font-size:12px;color:#94a3b8;">เมื่อลบแล้วข้อมูลจะถูกลบออกจากระบบทันทีและไม่สามารถกู้คืนได้</span>
+          </div>
+          <div style="display:flex;gap:10px;justify-content:center;">
+            <button type="button" id="cancelDeleteEvalsBtn" style="flex:1;padding:10px 14px;border-radius:10px;border:1px solid #cbd5e1;background:#ffffff;color:#334155;font-size:13.5px;font-weight:600;cursor:pointer;">ยกเลิก</button>
+            <button type="button" id="confirmDeleteEvalsBtn" style="flex:1;padding:10px 14px;border-radius:10px;border:none;background:#dc2626;color:#ffffff;font-size:13.5px;font-weight:600;cursor:pointer;">ยืนยันการลบ</button>
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(modal);
+      const closeModal = () => modal.remove();
+
+      document.getElementById("cancelDeleteEvalsBtn").addEventListener("click", closeModal);
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) closeModal();
+      });
+
+      document.getElementById("confirmDeleteEvalsBtn").addEventListener("click", async () => {
+        const confirmBtn = document.getElementById("confirmDeleteEvalsBtn");
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = "กำลังลบ...";
+        await executeDeleteEvaluations(idsToDelete);
+        closeModal();
+      });
+    });
+
+    multiSelectBar.appendChild(delBtn);
+  }
+
+  const qrResultBox = document.getElementById("qrScanResult") || document.getElementById("evalSuccessBox") || document.getElementById("submitSuccessBanner");
+  if (qrResultBox && !document.getElementById("pickAnotherSpotAfterQrBtn")) {
+    const nextSpotBtn = document.createElement("button");
+    nextSpotBtn.type = "button";
+    nextSpotBtn.id = "pickAnotherSpotAfterQrBtn";
+    nextSpotBtn.textContent = "เลือกประเมินพื้นที่จุดอื่น";
+    nextSpotBtn.style.cssText = "margin-top:10px;background:#0f766e;color:#ffffff;border:none;border-radius:10px;padding:10px 14px;font-size:13.5px;font-weight:600;cursor:pointer;";
+    nextSpotBtn.addEventListener("click", () => {
+      const params = new URLSearchParams(window.location.search);
+      params.delete("loc");
+      params.delete("spot");
+      params.delete("qr");
+      const nextUrl = `${window.location.pathname}${params.toString() ? "?" + params.toString() : ""}`;
+      window.history.replaceState({}, "", nextUrl);
+      if (typeof showView === "function") showView("pickerView");
+      if (typeof renderSpotPicker === "function") renderSpotPicker();
+    });
+    qrResultBox.appendChild(nextSpotBtn);
+  }
     document.querySelectorAll("[data-close-modal]").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.getElementById(btn.dataset.closeModal).hidden = true;
