@@ -1679,12 +1679,23 @@
             adminActionsEl.hidden = false;
             adminActionsEl.style.display = "flex";
             const reportBtn = document.getElementById("goToReportAfterEvalBtn");
-            if (reportBtn) reportBtn.hidden = true;
+            if (reportBtn) {
+              // ซ่อนปุ่มรายงานอย่างเด็ดขาดในโหมด QR Guest
+              reportBtn.hidden = true;
+              reportBtn.disabled = true;
+              reportBtn.setAttribute("aria-hidden", "true");
+              reportBtn.style.setProperty("display", "none", "important");
+            }
             const nextBtn = document.getElementById("evalAnotherSpotBtn");
             if (nextBtn) nextBtn.textContent = "ประเมินจุดอื่น";
           } else {
             const reportBtn = document.getElementById("goToReportAfterEvalBtn");
-            if (reportBtn) reportBtn.hidden = false;
+            if (reportBtn) {
+              reportBtn.hidden = false;
+              reportBtn.disabled = false;
+              reportBtn.removeAttribute("aria-hidden");
+              reportBtn.style.removeProperty("display");
+            }
             adminActionsEl.hidden = false;
             adminActionsEl.style.display = "";
           }
