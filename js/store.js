@@ -1,0 +1,460 @@
+(function () {
+  const STORAGE_KEY = "maid_qr_eval_system_v2";
+
+  function cloneSeed() {
+    return JSON.parse(JSON.stringify(window.SEED_DATA));
+  }
+
+  let db = null;
+
+  function normalizeLocationStaffIds(loc) {
+    if (!loc) return [];
+    if (Array.isArray(loc.staffIds)) {
+      return [...new Set(loc.staffIds.filter(Boolean))];
+    }
+    return loc.staffId ? [loc.staffId] : [];
+  }
+
+  function buildStaffSnapshot(staff) {
+    if (!staff) return null;
+    return {
+      id: staff.id,
+      name: staff.name || "ไม่ระบุ",
+      photo: staff.photo || "",
+      note: staff.note || ""
+    };
+  }
+
+  function load() {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      try {
+        db = JSON.parse(raw);
+        if (!db.staff || !db.forms || !db.locations || !db.evaluations) {
+          db = cloneSeed();
+        }
+      } catch (e) {
+        db = cloneSeed();
+      }
+    } else {
+      db = cloneSeed();
+      save();
+    }
+
+    if (!Array.isArray(db.buildings)) db.buildings = [...(window.SEED_DATA.buildings || [])];
+    if (!Array.isArray(db.zones)) db.zones = [...(window.SEED_DATA.zones || [])];
+    if (!db.attendance || typeof db.attendance !== "object") db.attendance = {};
+
+    (db.staff || []).forEach((staff) => {
+      if (staff.phone === undefined) staff.phone = "";
+      if (staff.responsibleArea === undefined) staff.responsibleArea = "";
+      if (staff.note === undefined) staff.note = "";
+    });
+
+    (db.locations || []).forEach((loc) => {
+      if (loc.building && !db.buildings.includes(loc.building)) db.buildings.push(loc.building);
+      if (loc.zone && !db.zones.includes(loc.zone)) db.zones.push(loc.zone);
+      const ids = normalizeLocationStaffIds(loc);
+      loc.staffIds = ids;
+      loc.staffId = ids[0] || "";
+    });
+
+    return db;
+  }
+
+  let isApplyingRemoteState = false;
+
+  function pushSystemStateToCloud() {
+    if (isApplyingRemoteState || !db) return;
+    if (window.CloudSync && typeof window.CloudSync.saveSystemState === "function") {
+      const cleanState = JSON.parse(JSON.stringify(db));
+      cleanState.evaluations = (cleanState.evaluations || []).filter(
+        (ev) => ev && ev.id !== "SYSTEM_STATE_SYNC"
+      );
+      window.CloudSync.saveSystemState(cleanState);
+    }
+  }
+
+  function save() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    } catch (e) {
+      console.warn("localStorage quota exceeded, stripping old photos to save:", e);
+      try {
+        if (db && Array.isArray(db.evaluations)) {
+          for (let i = db.evaluations.length - 1; i >= 1; i--) {
+            if (db.evaluations[i].photo) {
+              db.evaluations[i].photo = "";
+            }
+          }
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+        }
+      } catch (e2) {
+        try {
+          if (db && Array.isArray(db.evaluations) && db.evaluations[0]) {
+            db.evaluations[0].photo = "";
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+          }
+        } catch (e3) {
+          console.error("Storage completely restricted:", e3);
+        }
+      }
+    }
+    pushSystemStateToCloud();
+  }
+
+  function resetToSeed() {
+    db = cloneSeed();
+    (db.locations || []).forEach((loc) => {
+      const ids = normalizeLocationStaffIds(loc);
+      loc.staffIds = ids;
+      loc.staffId = ids[0] || "";
+    });
+    save();
+    return db;
+  }
+
+  function getState() {
+    if (!db) load();
+    return db;
+  }
+
+  function getStaffById(id) {
+    return getState().staff.find((s) => s.id === id) || null;
+  }
+
+  function getLocationById(id) {
+    return getState().locations.find((l) => l.id === id) || null;
+  }
+
+  function getFormById(id) {
+    return getState().forms.find((f) => f.id === id) || null;
+  }
+
+  function saveStaff(payload) {
+    const state = getState();
+    if (payload.id) {
+      const idx = state.staff.findIndex((s) => s.id === payload.id);
+      if (idx !== -1) {
+        state.staff[idx] = {
+          ...state.staff[idx],
+          name: payload.name,
+          phone: payload.phone || "",
+          responsibleArea: payload.responsibleArea || "",
+          note: payload.note || "",
+          photo: payload.photo !== undefined ? payload.photo : state.staff[idx].photo
+        };
+      }
+    } else {
+      state.staff.push({
+        id: "stf-" + Date.now(),
+        name: payload.name,
+        phone: payload.phone || "",
+        responsibleArea: payload.responsibleArea || "",
+        note: payload.note || "",
+        photo: payload.photo || ""
+      });
+    }
+    save();
+  }
+
+  function setAttendance(staffId, dateKey, status, replacementStaffId = "") {
+    const state = getState();
+    if (!state.attendance[staffId]) state.attendance[staffId] = {};
+    if (status === "present") delete state.attendance[staffId][dateKey];
+    else state.attendance[staffId][dateKey] = { status, replacementStaffId: replacementStaffId || "", updatedAt: new Date().toISOString() };
+    save();
+  }
+
+  function getAttendanceRecord(staffId, dateKey) {
+    const raw = getState().attendance[staffId] && getState().attendance[staffId][dateKey];
+    if (!raw) return { status: "present", replacementStaffId: "" };
+    if (typeof raw === "string") return { status: raw, replacementStaffId: "" };
+    return { status: raw.status || "present", replacementStaffId: raw.replacementStaffId || "" };
+  }
+
+  function getAttendance(staffId, dateKey) {
+    return getAttendanceRecord(staffId, dateKey).status;
+  }
+
+  function getLocationTeamInfo(locationId, dateKey) {
+    const loc = getLocationById(locationId);
+    if (!loc) {
+      return {
+        staff: null,
+        originalStaff: null,
+        isReplacement: false,
+        status: "present",
+        members: [],
+        baseStaffIds: [],
+        activeStaffIds: [],
+        replacements: []
+      };
+    }
+
+    const baseStaffIds = normalizeLocationStaffIds(loc);
+    const activeStaffIds = [];
+    const replacements = [];
+
+    baseStaffIds.forEach((sid) => {
+      const baseStaff = getStaffById(sid);
+      const att = dateKey ? getAttendanceRecord(sid, dateKey) : { status: "present", replacementStaffId: "" };
+      if ((att.status === "leave" || att.status === "absent") && att.replacementStaffId) {
+        const repStaff = getStaffById(att.replacementStaffId);
+        if (repStaff) {
+          if (!activeStaffIds.includes(repStaff.id)) activeStaffIds.push(repStaff.id);
+          replacements.push({
+            forStaffId: sid,
+            forStaffName: baseStaff ? baseStaff.name : "ไม่ระบุ",
+            byStaffId: repStaff.id,
+            byStaffName: repStaff.name,
+            status: att.status
+          });
+          return;
+        }
+      }
+      if (baseStaff && !activeStaffIds.includes(baseStaff.id)) {
+        activeStaffIds.push(baseStaff.id);
+      }
+    });
+
+    const members = activeStaffIds.map((id) => getStaffById(id)).filter(Boolean);
+    const firstReplacement = replacements[0] || null;
+    const primaryOriginal = firstReplacement
+      ? getStaffById(firstReplacement.forStaffId)
+      : (baseStaffIds.length ? getStaffById(baseStaffIds[0]) : null);
+
+    return {
+      staff: members[0] || null,
+      originalStaff: primaryOriginal,
+      isReplacement: replacements.length > 0,
+      status: firstReplacement ? firstReplacement.status : "present",
+      members,
+      baseStaffIds,
+      activeStaffIds,
+      replacements
+    };
+  }
+
+  function getEffectiveStaffForLocation(locationId, dateKey) {
+    return getLocationTeamInfo(locationId, dateKey);
+  }
+
+  function deleteStaff(id) {
+    const state = getState();
+    state.staff = state.staff.filter((s) => s.id !== id);
+    state.locations.forEach((loc) => {
+      const nextIds = normalizeLocationStaffIds(loc).filter((sid) => sid !== id);
+      loc.staffIds = nextIds;
+      loc.staffId = nextIds[0] || "";
+    });
+    save();
+  }
+
+  function saveLocation(payload) {
+    const state = getState();
+    if (payload.building && !state.buildings.includes(payload.building)) state.buildings.push(payload.building);
+    if (payload.zone && !state.zones.includes(payload.zone)) state.zones.push(payload.zone);
+
+    const normalizedStaffIds = Array.isArray(payload.staffIds)
+      ? [...new Set(payload.staffIds.filter(Boolean))]
+      : (payload.staffId ? [payload.staffId] : []);
+
+    if (payload.id) {
+      const idx = state.locations.findIndex((l) => l.id === payload.id);
+      if (idx !== -1) {
+        state.locations[idx] = {
+          ...state.locations[idx],
+          ...payload,
+          staffIds: normalizedStaffIds,
+          staffId: normalizedStaffIds[0] || ""
+        };
+      }
+    } else {
+      const nextNum = String(state.locations.length + 1).padStart(2, "0");
+      state.locations.push({
+        id: "loc-" + Date.now(),
+        code: "LOC-" + nextNum,
+        name: payload.name,
+        building: payload.building || "",
+        zone: payload.zone,
+        formId: payload.formId,
+        staffIds: normalizedStaffIds,
+        staffId: normalizedStaffIds[0] || ""
+      });
+    }
+    save();
+  }
+
+  function deleteLocation(id) {
+    const state = getState();
+    state.locations = state.locations.filter((l) => l.id !== id);
+    save();
+  }
+
+  function saveForm(payload) {
+    const state = getState();
+    if (payload.id) {
+      const idx = state.forms.findIndex((f) => f.id === payload.id);
+      if (idx !== -1) {
+        state.forms[idx] = { ...state.forms[idx], ...payload };
+      }
+    } else {
+      state.forms.push({
+        id: "frm-" + Date.now(),
+        title: payload.title,
+        desc: payload.desc || "",
+        questions: payload.questions || []
+      });
+    }
+    save();
+  }
+
+  function deleteForm(id) {
+    const state = getState();
+    state.forms = state.forms.filter((f) => f.id !== id);
+    save();
+  }
+
+  function addEvaluation(evalRecord) {
+    const state = getState();
+    const nextCode = "EV-" + (1000 + state.evaluations.length + 1);
+    const hasLowItem = evalRecord.answers.some((a) => Number(a.score) <= 2);
+    const needsFix = evalRecord.avgScore < 2.5 || hasLowItem;
+
+    const snapshotMembers = Array.isArray(evalRecord.teamSnapshot) && evalRecord.teamSnapshot.length
+      ? evalRecord.teamSnapshot.map(buildStaffSnapshot).filter(Boolean)
+      : (Array.isArray(evalRecord.teamStaffIds) ? evalRecord.teamStaffIds : [])
+          .map((id) => buildStaffSnapshot(getStaffById(id)))
+          .filter(Boolean);
+
+    const teamStaffIds = snapshotMembers.map((m) => m.id);
+
+    const record = {
+      id: nextCode,
+      locationId: evalRecord.locationId,
+      staffId: teamStaffIds[0] || evalRecord.staffId || "",
+      teamStaffIds,
+      teamSnapshot: snapshotMembers,
+      teamReplacements: Array.isArray(evalRecord.teamReplacements) ? evalRecord.teamReplacements : [],
+      originalStaffId: evalRecord.originalStaffId || "",
+      replacementForStaffId: evalRecord.replacementForStaffId || "",
+      replacementForStaffName: evalRecord.replacementForStaffName || "",
+      attendanceStatusAtEvaluation: evalRecord.attendanceStatusAtEvaluation || "",
+      formId: evalRecord.formId,
+      timestamp: new Date().toISOString(),
+      avgScore: Number(evalRecord.avgScore.toFixed(2)),
+      resolved: !needsFix,
+      comment: evalRecord.comment || "",
+      photo: evalRecord.photo || "",
+      answers: evalRecord.answers
+    };
+    state.evaluations.unshift(record);
+    save();
+    if (window.CloudSync && typeof window.CloudSync.saveEvaluation === "function") {
+      window.CloudSync.saveEvaluation(record);
+    }
+    return record;
+  }
+
+  function markEvaluationResolved(evalId) {
+    const state = getState();
+    const item = state.evaluations.find((e) => e.id === evalId);
+    if (item) {
+      item.resolved = true;
+      item.resolvedAt = new Date().toISOString();
+      save();
+      if (window.CloudSync && typeof window.CloudSync.updateEvaluation === "function") {
+        window.CloudSync.updateEvaluation(item);
+      } 
+    }
+  }
+  async function syncFromCloud() {
+    const current = getState();
+    if (!window.CloudSync || typeof window.CloudSync.loadEvaluations !== "function") {
+      return current.evaluations;
+    }
+
+    const [remoteStatePack, remoteEvals] = await Promise.all([
+      typeof window.CloudSync.loadSystemState === "function"
+        ? window.CloudSync.loadSystemState()
+        : Promise.resolve(null),
+      window.CloudSync.loadEvaluations()
+    ]);
+
+    isApplyingRemoteState = true;
+    try {
+      if (remoteStatePack && remoteStatePack.state && typeof remoteStatePack.state === "object") {
+        const rs = remoteStatePack.state;
+        db = {
+          ...cloneSeed(),
+          ...rs,
+          staff: Array.isArray(rs.staff) ? rs.staff : current.staff,
+          forms: Array.isArray(rs.forms) ? rs.forms : current.forms,
+          locations: Array.isArray(rs.locations) ? rs.locations : current.locations,
+          buildings: Array.isArray(rs.buildings) ? rs.buildings : current.buildings,
+          zones: Array.isArray(rs.zones) ? rs.zones : current.zones,
+          attendance: rs.attendance && typeof rs.attendance === "object" ? rs.attendance : current.attendance,
+          evaluations: Array.isArray(rs.evaluations) ? rs.evaluations : current.evaluations
+        };
+
+        (db.locations || []).forEach((loc) => {
+          const ids = normalizeLocationStaffIds(loc);
+          loc.staffIds = ids;
+          loc.staffId = ids[0] || "";
+        });
+      }
+
+      if (Array.isArray(remoteEvals)) {
+        const mergedMap = new Map();
+        remoteEvals.forEach((item) => {
+          if (item && item.id && item.id !== "SYSTEM_STATE_SYNC") {
+            mergedMap.set(item.id, item);
+          }
+        });
+        (db.evaluations || []).forEach((localItem) => {
+          if (localItem && localItem.id && localItem.id !== "SYSTEM_STATE_SYNC" && !mergedMap.has(localItem.id)) {
+            mergedMap.set(localItem.id, localItem);
+          }
+        });
+        db.evaluations = Array.from(mergedMap.values()).sort(
+          (a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0)
+        );
+      }
+
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+      } catch (e) {
+        console.warn("Local cache save skipped:", e);
+      }
+    } finally {
+      isApplyingRemoteState = false;
+    }
+
+    return db.evaluations;
+  }
+
+  window.AppStore = {syncFromCloud,
+    load,
+    save,
+    resetToSeed,
+    getState,
+    getStaffById,
+    getLocationById,
+    getFormById,
+    normalizeLocationStaffIds,
+    getLocationTeamInfo,
+    saveStaff,
+    setAttendance,
+    getAttendance,
+    getAttendanceRecord,
+    getEffectiveStaffForLocation,
+    deleteStaff,
+    saveLocation,
+    deleteLocation,
+    saveForm,
+    deleteForm,
+    addEvaluation,
+    markEvaluationResolved
+  };
+})();

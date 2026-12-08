@@ -1,0 +1,2136 @@
+(function () {
+  const ADMIN_PASSCODE = "admin001";
+  let isAdminUnlocked = true;
+  let isQrGuestMode = false;
+  let pendingAdminTarget = null;
+
+  let currentEvalLocationId = null;
+  let currentAnswers = {};
+  let currentEvalPhotoData = "";
+  let isCompressingEvalPhoto = false;
+  let currentStaffPhotoData = "";
+  let pendingResolveEvalId = null;
+  let selectedLocationStaffIds = [];
+
+  let currentZoneFilter = "ALL";
+  let currentPeriodFilter = "thisMonth";
+  let isMultiSelectMode = false;
+  let selectedEvalIds = new Set();
+
+  let areaChartInstance = null;
+  let trendChartInstance = null;
+
+  // เกณฑ์คะแนนเรียงจากซ้ายไปขวา: 1 (ควรปรับปรุง) -> 4 (ดีมาก)
+  const SCORE_OPTIONS = [
+    { score: 1, label: "ควรปรับปรุง", emoji: "😟", badgeBg: "#fee2e2", badgeColor: "#b91c1c" },
+    { score: 2, label: "พอใช้", emoji: "😐", badgeBg: "#fef3c7", badgeColor: "#b45309" },
+    { score: 3, label: "ดี", emoji: "🙂", badgeBg: "#dbeafe", badgeColor: "#1d4ed8" },
+    { score: 4, label: "ดีมาก", emoji: "😄", badgeBg: "#dcfce7", badgeColor: "#15803d" }
+  ];
+
+  function getScoreMeta(score) {
+    const rounded = Math.round(Number(score));
+    return SCORE_OPTIONS.find((o) => o.score === rounded) || SCORE_OPTIONS[2];
+  }
+
+  function getRatingLabelByAvg(avg) {
+    if (avg >= 3.5) return { text: "ดีมาก", cls: "score-excellent" };
+    if (avg >= 2.75) return { text: "ดี", cls: "score-good" };
+    if (avg >= 2.0) return { text: "พอใช้", cls: "score-fair" };
+    return { text: "ควรปรับปรุง", cls: "score-poor" };
+  }
+
+  function showToast(msg) {
+    const toast = document.getElementById("toastNotification");
+    const textEl = document.getElementById("toastMessageText");
+    textEl.textContent = msg;
+    toast.hidden = false;
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(() => {
+      toast.hidden = true;
+    }, 2800);
+  }
+
+  function todayAttendanceKey() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  }
+
+  function formatThaiDateTime(isoStr) {
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return "-";
+    return d.toLocaleDateString("th-TH", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit"
+    }) + " น.";
+  }
+
+  function compressImageFile(file, maxSize, quality) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (val) => {
+        if (!settled) {
+          settled = true;
+          resolve(val || "");
+        }
+      };
+      const timer = setTimeout(() => finish(""), 8000);
+      try {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onload = () => {
+            try {
+              const canvas = document.createElement("canvas");
+              let w = img.width || maxSize;
+              let h = img.height || maxSize;
+              if (w > h && w > maxSize) {
+                h = Math.round((h * maxSize) / w);
+                w = maxSize;
+              } else if (h >= w && h > maxSize) {
+                w = Math.round((w * maxSize) / h);
+                h = maxSize;
+              }
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext("2d");
+              ctx.drawImage(img, 0, 0, w, h);
+              const dataUrl = canvas.toDataURL("image/jpeg", quality);
+              clearTimeout(timer);
+              finish(dataUrl);
+            } catch (canvasErr) {
+              clearTimeout(timer);
+              finish("");
+            }
+          };
+          img.onerror = () => {
+            clearTimeout(timer);
+            finish("");
+          };
+          img.src = ev.target.result;
+        };
+        reader.onerror = () => {
+          clearTimeout(timer);
+          finish("");
+        };
+        reader.readAsDataURL(file);
+      } catch (err) {
+        clearTimeout(timer);
+        finish("");
+      }
+    });
+  }
+
+  function switchView(viewId) {
+    document.querySelectorAll(".view").forEach((v) => {
+      v.hidden = v.id !== viewId;
+    });
+  }
+
+  function setActiveBottomNav(target) {
+    document.querySelectorAll(".bottom-nav-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.navTarget === target);
+    });
+  }
+
+  function updateHeaderRoleUI() {
+    const badge = document.getElementById("headerRoleBadge");
+    const lockRep = document.getElementById("navLockReports");
+    const lockMan = document.getElementById("navLockManage");
+    if (isAdminUnlocked) {
+      badge.innerHTML = '<i class="fa-solid fa-crown"></i> ผู้ดูแลระบบ';
+      lockRep.hidden = true;
+      lockMan.hidden = true;
+    } else {
+      badge.innerHTML = '<i class="fa-solid fa-user"></i> ผู้ประเมินหน้างาน';
+      lockRep.hidden = false;
+      lockMan.hidden = false;
+    }
+  }
+
+  // Team helpers (รองรับทั้งทีมหลายคน, Team Snapshot ในประวัติ และข้อมูลเก่าแบบคนเดียว)
+  function getTeamMembersForEval(ev) {
+    if (Array.isArray(ev.teamSnapshot) && ev.teamSnapshot.length) {
+      return ev.teamSnapshot.map((snap) => {
+        const live = AppStore.getStaffById(snap.id);
+        return {
+          id: snap.id,
+          name: (live && live.name) || snap.name || "ไม่ระบุ",
+          photo: (live && live.photo) || snap.photo || "",
+          note: (live && live.note) || snap.note || ""
+        };
+      });
+    }
+    if (Array.isArray(ev.teamStaffIds) && ev.teamStaffIds.length) {
+      return ev.teamStaffIds.map((id) => AppStore.getStaffById(id)).filter(Boolean);
+    }
+    if (ev.staffId) {
+      const stf = AppStore.getStaffById(ev.staffId);
+      if (stf) return [stf];
+    }
+    const loc = AppStore.getLocationById(ev.locationId);
+    if (loc) {
+      const info = AppStore.getLocationTeamInfo(loc.id);
+      if (info.members.length) return info.members;
+    }
+    return [];
+  }
+
+  function formatTeamNames(members) {
+    return members && members.length ? members.map((m) => m.name).join(", ") : "ไม่ระบุ";
+  }
+
+  function renderTeamAvatarsHtml(members, maxShow = 4) {
+    if (!members || !members.length) {
+      return `<div class="spot-staff-placeholder"><i class="fa-solid fa-users"></i></div>`;
+    }
+    const shown = members.slice(0, maxShow);
+    const extra = members.length - shown.length;
+    const imgs = shown
+      .map((m) =>
+        m.photo
+          ? `<img src="${m.photo}" alt="${m.name}" class="team-mini-avatar">`
+          : `<span class="team-mini-avatar team-mini-placeholder"><i class="fa-solid fa-user-nurse"></i></span>`
+      )
+      .join("");
+    return `<div class="team-avatar-stack">${imgs}${extra > 0 ? `<span class="team-more-badge">+${extra}</span>` : ""}</div>`;
+  }
+
+  function formatReplacementSummary(replacements) {
+    if (!Array.isArray(replacements) || !replacements.length) return "";
+    return replacements
+      .map((r) => `${r.byStaffName} แทน ${r.forStaffName}`)
+      .join(", ");
+  }
+
+  // ==========================================
+  // VIEW 1: SPOT PICKER
+  // ==========================================
+  function renderSpotPicker() {
+    const state = AppStore.getState();
+    const searchVal = (document.getElementById("spotSearchInput").value || "").trim().toLowerCase();
+
+    const defaultTypes = ["ห้องน้ำ", "ห้องเรียน", "ทางเดิน", "โรงอาหาร"];
+  const locationTypes = state.locations.map((l) => l.zone).filter(Boolean);
+  const zones = ["ALL", ...new Set([...defaultTypes, ...locationTypes])];
+  const chipsWrap = document.getElementById("spotZoneFilterChips");
+  chipsWrap.innerHTML = zones
+    .map((z) => {
+      const label = z === "ALL" ? "ทุกประเภท" : `ประเภท: ${z}`;
+      const active = currentZoneFilter === z ? "active" : "";
+      return `<button type="button" class="zone-chip ${active}" data-zone="${z}">${label}</button>`;
+    })
+    .join("");
+
+    chipsWrap.querySelectorAll(".zone-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        currentZoneFilter = btn.dataset.zone;
+        renderSpotPicker();
+      });
+    });
+
+    const filtered = state.locations.filter((loc) => {
+      if (currentZoneFilter !== "ALL" && loc.zone !== currentZoneFilter) return false;
+      if (!searchVal) return true;
+      const teamInfo = AppStore.getLocationTeamInfo(loc.id, todayAttendanceKey());
+      const memberNames = teamInfo.members.map((m) => m.name.toLowerCase()).join(" ");
+      return (
+        loc.name.toLowerCase().includes(searchVal) ||
+        loc.zone.toLowerCase().includes(searchVal) ||
+        (loc.building || "").toLowerCase().includes(searchVal) ||
+        loc.code.toLowerCase().includes(searchVal) ||
+        memberNames.includes(searchVal)
+      );
+    });
+
+    const grid = document.getElementById("spotPickerGrid");
+    if (!filtered.length) {
+      grid.innerHTML = `<div class="filter-panel" style="text-align:center;color:#64748b;">ไม่พบจุดพื้นที่ที่ค้นหา</div>`;
+      return;
+    }
+
+    grid.innerHTML = filtered
+      .map((loc) => {
+        const assignment = AppStore.getLocationTeamInfo(loc.id, todayAttendanceKey());
+        const members = assignment.members;
+        const form = AppStore.getFormById(loc.formId);
+        const avatarHtml = renderTeamAvatarsHtml(members, 4);
+        const repText = formatReplacementSummary(assignment.replacements);
+
+        return `
+          <div class="spot-card" data-loc-id="${loc.id}">
+            <div>
+              <div class="spot-card-top">
+                <span class="spot-code-pill">${loc.code}</span>
+                <span class="spot-zone-tag">${loc.building ? loc.building + " · " : ""}${loc.zone}</span>
+              </div>
+              <h3>${loc.name}</h3>
+              <div style="font-size:12px;color:#64748b;margin-top:4px;">
+                <i class="fa-solid fa-list-check"></i> ${form ? form.title : "แบบประเมินทั่วไป"}
+              </div>
+            </div>
+            <div class="spot-staff-row">
+              ${avatarHtml}
+              <div style="min-width:0;flex:1;">
+                <div style="font-size:13px;font-weight:500;line-height:1.35;">
+                  ${members.length ? `${members.length > 1 ? `ทีม (${members.length} คน): ` : ""}${formatTeamNames(members)}` : "ยังไม่ระบุแม่บ้าน"}
+                </div>
+                <div style="font-size:11.5px;color:#0f766e;">${repText ? `ปฏิบัติหน้าที่แทน: ${repText}` : "กดเพื่อเริ่มประเมินทีมจุดนี้ →"}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    grid.querySelectorAll(".spot-card").forEach((card) => {
+      card.addEventListener("click", () => {
+        openEvaluateForLocation(card.dataset.locId, !isQrGuestMode);
+      });
+    });
+  }
+
+  // ==========================================
+  // VIEW 2: EVALUATE LOCATION (1 -> 4 + MOTION)
+  // ==========================================
+  function openEvaluateForLocation(locationId, showBackBtn) {
+    const loc = AppStore.getLocationById(locationId);
+    if (!loc) return;
+    const form = AppStore.getFormById(loc.formId) || AppStore.getState().forms[0];
+    const assignment = AppStore.getLocationTeamInfo(loc.id, todayAttendanceKey());
+    const members = assignment.members;
+
+    currentEvalLocationId = loc.id;
+    currentAnswers = {};
+    currentEvalPhotoData = "";
+
+    document.getElementById("backToPickerBar").hidden = !showBackBtn;
+    document.getElementById("evalLocCode").textContent = loc.code;
+    document.getElementById("evalLocName").textContent = loc.name;
+    document.getElementById("evalLocZone").textContent =
+      "โซนพื้นที่: " + (loc.building ? loc.building + " · " : "") + loc.zone;
+
+    const teamLabel = members.length
+      ? `${members.length > 1 ? `ทีม (${members.length} คน): ` : ""}${formatTeamNames(members)}`
+      : "ไม่ระบุผู้รับผิดชอบ";
+    document.getElementById("evalStaffName").textContent = teamLabel;
+
+    const repSummary = formatReplacementSummary(assignment.replacements);
+    const replacementNotice = document.getElementById("evalReplacementNotice");
+    replacementNotice.hidden = !repSummary;
+    replacementNotice.textContent = repSummary ? ` · ปฏิบัติหน้าที่แทน (${repSummary})` : "";
+
+    const avatarEl = document.getElementById("evalStaffAvatar");
+    const firstWithPhoto = members.find((m) => m.photo);
+    if (firstWithPhoto) {
+      avatarEl.src = firstWithPhoto.photo;
+      avatarEl.hidden = false;
+    } else {
+      avatarEl.hidden = true;
+    }
+
+    document.getElementById("evalTimestamp").textContent = formatThaiDateTime(new Date().toISOString());
+    document.getElementById("evalFormTitle").textContent = "แบบประเมินทีม: " + (form ? form.title : "-");
+    document.getElementById("evalComment").value = "";
+    document.getElementById("evalPhotoPreviewWrap").hidden = true;
+    document.getElementById("evalValidationMsg").hidden = true;
+
+    renderDynamicQuestions(form);
+    updateEvalProgress(form.questions.length);
+
+    switchView("evaluateView");
+    setActiveBottomNav("evaluate");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function renderDynamicQuestions(form) {
+    const container = document.getElementById("dynamicQuestionsContainer");
+    container.innerHTML = form.questions
+      .map((qText, idx) => {
+        const buttonsHtml = SCORE_OPTIONS.map(
+          (opt) => `
+            <button type="button" class="rating-btn" data-q-index="${idx}" data-score="${opt.score}">
+              <span class="r-emoji">${opt.emoji}</span>
+              <span class="r-num">${opt.score}</span>
+              <span class="r-label">${opt.label}</span>
+            </button>
+          `
+        ).join("");
+
+        return `
+          <div class="question-card" id="qCard-${idx}">
+            <div class="q-header">
+              <div class="q-title"><span class="q-num-badge">ข้อ ${idx + 1}</span>${qText}</div>
+              <span class="q-selected-pill" id="qSelectedPill-${idx}" hidden></span>
+            </div>
+            <div class="rating-options-grid">
+              ${buttonsHtml}
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    container.querySelectorAll(".rating-btn").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        const qIdx = Number(btn.dataset.qIndex);
+        const score = Number(btn.dataset.score);
+
+        const rect = btn.getBoundingClientRect();
+        const ripple = document.createElement("span");
+        const size = Math.max(rect.width, rect.height);
+        ripple.style.width = ripple.style.height = size + "px";
+        ripple.style.left = (e.clientX - rect.left - size / 2) + "px";
+        ripple.style.top = (e.clientY - rect.top - size / 2) + "px";
+        ripple.className = "btn-ripple-wave";
+        btn.appendChild(ripple);
+        setTimeout(() => ripple.remove(), 580);
+
+        currentAnswers[qIdx] = score;
+
+        const card = document.getElementById(`qCard-${qIdx}`);
+        card.classList.add("answered");
+        card.classList.remove("card-pulse");
+        void card.offsetWidth;
+        card.classList.add("card-pulse");
+
+        card.querySelectorAll(".rating-btn").forEach((b) => {
+          b.classList.toggle("selected", Number(b.dataset.score) === score);
+        });
+
+        const meta = getScoreMeta(score);
+        const pill = document.getElementById(`qSelectedPill-${qIdx}`);
+        pill.textContent = `${score} · ${meta.label}`;
+        pill.style.background = meta.badgeBg;
+        pill.style.color = meta.badgeColor;
+        pill.hidden = false;
+
+        updateEvalProgress(form.questions.length);
+        document.getElementById("evalValidationMsg").hidden = true;
+      });
+    });
+  }
+
+  function updateEvalProgress(totalQuestions) {
+    const answeredCount = Object.keys(currentAnswers).length;
+    const pct = totalQuestions > 0 ? Math.round((answeredCount / totalQuestions) * 100) : 0;
+    document.getElementById("evalProgressText").textContent = `ประเมินแล้ว: ${answeredCount} / ${totalQuestions} ข้อ`;
+    document.getElementById("evalProgressFill").style.width = pct + "%";
+  }
+
+  // ==========================================
+  // VIEW 5: REPORTS & INSPECT ISSUES + CONFIRMATION DIALOG
+  // ==========================================
+  function getUnresolvedEvaluations() {
+    return AppStore.getState().evaluations.filter((ev) => !ev.resolved);
+  }
+
+  function updateNeedsFixBanner() {
+    const unresolved = getUnresolvedEvaluations();
+    const count = unresolved.length;
+    const banner = document.getElementById("needsFixAlertBanner");
+    const badge = document.getElementById("needsFixCountBadge");
+    const title = document.getElementById("needsFixTitle");
+    const sub = document.getElementById("needsFixSub");
+    const navDot = document.getElementById("navReportAlertDot");
+
+    badge.textContent = count;
+    if (count > 0) {
+      banner.classList.remove("all-clear");
+      title.textContent = `มีพื้นที่ต้องการปรับปรุงด่วน ${count} รายการ`;
+      sub.textContent = "กดปุ่มตรวจสอบเพื่อดูรายละเอียดและยืนยันการแก้ไขเรียบร้อย";
+      navDot.textContent = count;
+      navDot.hidden = false;
+    } else {
+      banner.classList.add("all-clear");
+      title.textContent = "ไม่พบจุดค้างแก้ไข · ทุกพื้นที่ผ่านเกณฑ์เรียบร้อย";
+      sub.textContent = "ไม่มีรายการแจ้งเตือนเร่งด่วนค้างในระบบ";
+      navDot.hidden = true;
+    }
+  }
+
+  function populateReportFilterDropdowns() {
+    const state = AppStore.getState();
+    const locSel = document.getElementById("repFilterLocation");
+    const stfSel = document.getElementById("repFilterStaff");
+    const curLoc = locSel.value;
+    const curStf = stfSel.value;
+
+    locSel.innerHTML =
+      `<option value="">ทุกพื้นที่</option>` +
+      state.locations.map((l) => `<option value="${l.id}">${l.code} · ${l.name}</option>`).join("");
+    stfSel.innerHTML =
+      `<option value="">ทุกคน / ทุกทีม</option>` +
+      state.staff.map((s) => `<option value="${s.id}">${s.name}</option>`).join("");
+
+    locSel.value = curLoc;
+    stfSel.value = curStf;
+  }
+
+  function getFilteredEvaluations() {
+    const state = AppStore.getState();
+    const locId = document.getElementById("repFilterLocation").value;
+    const staffId = document.getElementById("repFilterStaff").value;
+    const keyword = (document.getElementById("repKeywordSearch").value || "").trim().toLowerCase();
+
+    const exactDay = document.getElementById("repFilterExactDay").value;
+    const monthVal = document.getElementById("repFilterMonth").value;
+    const dateFrom = document.getElementById("repFilterDateFrom").value;
+    const dateTo = document.getElementById("repFilterDateTo").value;
+    const timeFrom = document.getElementById("repFilterTimeFrom").value;
+    const timeTo = document.getElementById("repFilterTimeTo").value;
+
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const startOfYesterday = new Date(startOfToday.getTime() - 86400000);
+    const sevenDaysAgo = new Date(startOfToday.getTime() - 6 * 86400000);
+
+    return state.evaluations.filter((ev) => {
+      const d = new Date(ev.timestamp);
+      const members = getTeamMembersForEval(ev);
+      const memberIds = members.map((m) => m.id);
+
+      if (locId && ev.locationId !== locId) return false;
+      if (staffId && !memberIds.includes(staffId) && ev.staffId !== staffId) return false;
+
+      if (currentPeriodFilter === "today" && d < startOfToday) return false;
+    if (currentPeriodFilter === "yesterday" && (d < startOfYesterday || d >= startOfToday)) return false;
+    if (currentPeriodFilter === "thisMonth") {
+      if (d.getMonth() !== now.getMonth() || d.getFullYear() !== now.getFullYear()) return false;
+    } else if (currentPeriodFilter !== "custom") {
+      return false;
+    }
+      if (currentPeriodFilter === "custom") {
+        const isoDate = d.toISOString().slice(0, 10);
+        const isoMonth = d.toISOString().slice(0, 7);
+        const hhmm = d.toTimeString().slice(0, 5);
+        if (exactDay && isoDate !== exactDay) return false;
+        if (monthVal && isoMonth !== monthVal) return false;
+        if (dateFrom && isoDate < dateFrom) return false;
+        if (dateTo && isoDate > dateTo) return false;
+        if (timeFrom && hhmm < timeFrom) return false;
+        if (timeTo && hhmm > timeTo) return false;
+      }
+
+      if (keyword) {
+        const loc = AppStore.getLocationById(ev.locationId);
+        const hay = [
+          ev.id,
+          ev.comment || "",
+          loc ? loc.name : "",
+          loc ? loc.zone : "",
+          loc ? (loc.building || "") : "",
+          formatTeamNames(members)
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(keyword)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderReportsView() {
+  syncPeriodChipsUI();
+  updateNeedsFixBanner();
+  populateReportFilterDropdowns();
+  const list = getFilteredEvaluations();
+
+    const count = list.length;
+    const avg = count ? (list.reduce((s, e) => s + Number(e.avgScore), 0) / count).toFixed(2) : "-";
+    const excCount = list.filter((e) => Number(e.avgScore) >= 3.5).length;
+    const excPct = count ? Math.round((excCount / count) * 100) + "%" : "0%";
+    const unresolvedCount = getUnresolvedEvaluations().length;
+
+    document.getElementById("kpiAvgScore").textContent = avg;
+    document.getElementById("kpiTotalCount").textContent = `${count} ครั้ง`;
+    document.getElementById("kpiExcellentPct").textContent = excPct;
+    document.getElementById("kpiNeedsFixCount").textContent = `${unresolvedCount} จุด`;
+    document.getElementById("activeFilterSummaryText").textContent = `พบข้อมูล ${count} รายการ`;
+
+    renderChartsAndRanks(list);
+    renderHistoryCards(list);
+  }function syncPeriodChipsUI() {
+  document.querySelectorAll(".period-chip").forEach((chip) => {
+    const p = chip.dataset.period;
+    if (p === "all") {
+      chip.classList.add("hidden");
+      chip.style.display = "none";
+    } else {
+      chip.classList.remove("hidden");
+      chip.style.display = "";
+      chip.classList.toggle("active", p === currentPeriodFilter);
+    }
+  });
+  const customBox = document.getElementById("customDateRangeBox");
+  if (customBox) {
+    customBox.hidden = currentPeriodFilter !== "custom";
+  }
+}
+
+  function renderChartsAndRanks(list) {
+    const state = AppStore.getState();
+    const byLoc = {};
+    list.forEach((ev) => {
+      if (!byLoc[ev.locationId]) byLoc[ev.locationId] = [];
+      byLoc[ev.locationId].push(Number(ev.avgScore));
+    });
+
+    const locStats = state.locations
+      .map((loc) => {
+        const arr = byLoc[loc.id] || [];
+        const avg = arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
+        return { loc, avg, count: arr.length };
+      })
+      .filter((item) => item.avg !== null);
+
+   const lowItems = [...locStats].filter((i) => i.avg < 3.2).sort((a, b) => a.avg - b.avg);
+  document.getElementById("lowChartBarCountBadge").textContent = `${getUnresolvedEvaluations().length} จุด`;
+
+  const tagsEl = document.getElementById("lowAreasLegendTags");
+  if (tagsEl) tagsEl.innerHTML = "";
+  const ctxArea = document.getElementById("areaComparisonChart").getContext("2d");
+  if (areaChartInstance) areaChartInstance.destroy();
+  const chartSource = [...locStats].sort((a, b) => a.avg - b.avg);
+  const chartInner = document.getElementById("areaComparisonInner");
+  // กราฟแท่งแนวนอนช่วยให้อ่านชื่อพื้นที่ได้ครบ ไม่ต้องเอียงตัวอักษรบนจอมือถือ
+  if (chartInner) chartInner.style.height = `${Math.max(250, chartSource.length * 48)}px`;
+
+  areaChartInstance = new Chart(ctxArea, {
+    type: "bar",
+    data: {
+      labels: chartSource.map((i) => i.loc.name),
+      datasets: [
+        {
+          label: "คะแนนเฉลี่ยพื้นที่ (เต็ม 4.00)",
+          data: chartSource.map((i) => Number(i.avg.toFixed(2))),
+          backgroundColor: chartSource.map((i) => (i.avg < 2 ? "#ef4444" : i.avg < 3.5 ? "#f59e0b" : "#10b981")),
+          borderRadius: 8,
+          maxBarThickness: 38
+        }
+      ]
+    },
+    options: {
+      indexAxis: "y",
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "nearest", intersect: true },
+      scales: {
+        x: { min: 0, max: 4, ticks: { stepSize: 1 }, title: { display: true, text: "คะแนนเฉลี่ย (เต็ม 4.00)" } },
+        y: { ticks: { autoSkip: false, font: { size: 11 } } }
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => {
+              const item = chartSource[ctx.dataIndex];
+              const count = item ? item.count : 0;
+              return `เฉลี่ย ${Number(ctx.parsed.x).toFixed(2)} / 4.00 (${count} ครั้ง)`;
+            }
+          }
+        }
+      }
+    }
+  });
+
+
+    const sortedAsc = [...locStats].sort((a, b) => a.avg - b.avg);
+  const sortedDesc = [...locStats].sort((a, b) => b.avg - a.avg);
+
+  const renderRankCard = (item, scoreClass) =>
+    `<div class="rank-item rank-clickable" data-loc-id="${item.loc.id}" title="คลิกเพื่อดูรายละเอียด" style="cursor:pointer;"><span>${item.loc.name} (${item.count} ครั้ง)</span><strong class="${scoreClass}">${item.avg.toFixed(2)}</strong></div>`;
+
+  const lowestEl = document.getElementById("lowestAreasList");
+  lowestEl.innerHTML = sortedAsc.map((i) => renderRankCard(i, "text-danger")).join("") || `<div style="font-size:13px;color:#64748b">ไม่มีข้อมูล</div>`;
+  lowestEl.style.maxHeight = "220px";
+  lowestEl.style.overflowY = "auto";
+
+  const highestEl = document.getElementById("highestAreasList");
+  if (highestEl) {
+    highestEl.innerHTML = sortedDesc.map((i) => renderRankCard(i, "text-success")).join("") || '<div style="font-size:13px;color:#64748b">ไม่มีข้อมูล</div>';
+    highestEl.style.maxHeight = "220px";
+    highestEl.style.overflowY = "auto";
+  }
+
+  document.querySelectorAll(".rank-clickable").forEach((el) => {
+    el.addEventListener("click", () => {
+      const targetLocId = el.dataset.locId;
+      const locObj = AppStore.getLocationById(targetLocId);
+      const locEvals = list.filter((ev) => ev.locationId === targetLocId);
+      const avgVal = locEvals.length
+        ? (locEvals.reduce((sum, ev) => sum + Number(ev.avgScore), 0) / locEvals.length).toFixed(2)
+        : "0.00";
+      const avgMeta = Number(avgVal) < 2
+        ? { bg: "#fef2f2", border: "#fecaca", label: "#b91c1c", value: "#b91c1c" }
+        : Number(avgVal) < 3.5
+          ? { bg: "#fffbeb", border: "#fde68a", label: "#b45309", value: "#b45309" }
+          : { bg: "#f0fdf4", border: "#bbf7d0", label: "#15803d", value: "#166534" };
+      const locName = (locObj && (locObj.name || locObj.title || locObj.label)) || targetLocId;
+      const locZone = (locObj && (locObj.zone || locObj.buildingName)) || "";
+
+      const membersMap = new Map();
+      locEvals.forEach((ev) => {
+        getTeamMembersForEval(ev).forEach((m) => {
+          if (m && (m.id || m.name)) {
+            membersMap.set(m.id || m.name, m);
+          }
+        });
+      });
+      if (!membersMap.size && locObj && Array.isArray(locObj.assignedMaids)) {
+        locObj.assignedMaids.forEach((id) => {
+          const m = AppStore.getMaidById ? AppStore.getMaidById(id) : null;
+          if (m) membersMap.set(m.id || m.name, m);
+        });
+      }
+      const members = Array.from(membersMap.values());
+      const respLabel = members.length >= 2 ? "แม่บ้านผู้รับผิดชอบ (ทีม)" : "แม่บ้านผู้รับผิดชอบ";
+      const membersHtml = members.length
+        ? members
+            .map((m) => {
+              const avatar = m.avatar || m.photo || m.photoUrl || "";
+              const imgTag = avatar
+                ? `<img src="${avatar}" alt="${m.name || ""}" style="width:40px;height:40px;border-radius:999px;object-fit:cover;border:1px solid #cbd5e1;flex-shrink:0;">`
+                : `<div style="width:40px;height:40px;border-radius:999px;background:#e2e8f0;color:#334155;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex-shrink:0;">${(m.name || "M").slice(0, 1)}</div>`;
+              return `<div style="display:flex;align-items:center;gap:10px;padding:6px 8px;background:#f8fafc;border-radius:8px;">${imgTag}<span style="font-size:13px;font-weight:600;color:#0f172a;">${m.name || "ไม่ระบุชื่อ"}</span></div>`;
+            })
+            .join("")
+        : `<div style="font-size:12px;color:#64748b;">ไม่พบข้อมูลแม่บ้านที่รับผิดชอบ</div>`;
+
+      const historyHtml = locEvals.length
+        ? locEvals
+            .slice(0, 8)
+            .map((ev) => {
+              const dt = formatThaiDateTime ? formatThaiDateTime(ev.timestamp) : new Date(ev.timestamp).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" });
+              const evMembers = getTeamMembersForEval(ev);
+              const whoText = formatTeamNames(evMembers);
+              const noteText = ev.comment ? `<div style="font-size:12px;color:#475569;margin-top:2px;">หมายเหตุ: ${ev.comment}</div>` : "";
+              return `<div style="padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;background:#ffffff;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <span style="font-size:12px;color:#475569;">${dt}</span>
+                  <strong style="font-size:13px;color:#0f766e;">${Number(ev.avgScore).toFixed(2)} / 4.00</strong>
+                </div>
+                <div style="font-size:12px;color:#334155;margin-top:3px;">${whoText}</div>
+                ${noteText}
+              </div>`;
+            })
+            .join("")
+        : `<div style="font-size:12px;color:#64748b;">ไม่มีประวัติการประเมิน</div>`;
+
+      const oldModal = document.getElementById("rankDetailModal");
+      if (oldModal) oldModal.remove();
+
+      const modal = document.createElement("div");
+      modal.id = "rankDetailModal";
+      modal.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;";
+      modal.innerHTML = `
+        <div style="background:#ffffff;width:100%;max-width:460px;max-height:85vh;overflow-y:auto;border-radius:14px;padding:18px;box-shadow:0 20px 45px rgba(15,23,42,0.25);">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:1px solid #e2e8f0;padding-bottom:12px;">
+            <div>
+              <div style="font-size:16px;font-weight:700;color:#0f172a;">${locName}</div>
+              ${locZone ? `<div style="font-size:12px;color:#64748b;margin-top:2px;">${locZone}</div>` : ""}
+            </div>
+            <button type="button" id="closeRankDetailModalBtn" style="border:none;background:#f1f5f9;color:#334155;width:30px;height:30px;border-radius:8px;cursor:pointer;font-size:16px;line-height:1;">✕</button>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;">
+            <div style="background:${avgMeta.bg};border:1px solid ${avgMeta.border};border-radius:10px;padding:10px;">
+              <div style="font-size:11px;color:${avgMeta.label};">คะแนนเฉลี่ย</div>
+              <div style="font-size:18px;font-weight:700;color:${avgMeta.value};">${avgVal} <span style="font-size:12px;font-weight:400;">/ 4.00</span></div>
+            </div>
+            <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:10px;">
+              <div style="font-size:11px;color:#1d4ed8;">จำนวนครั้งที่ประเมิน</div>
+              <div style="font-size:18px;font-weight:700;color:#1e40af;">${locEvals.length} <span style="font-size:12px;font-weight:400;">ครั้ง</span></div>
+            </div>
+          </div>
+          <div style="margin-top:14px;">
+            <div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:6px;">${respLabel}</div>
+            <div style="display:flex;flex-direction:column;gap:6px;">${membersHtml}</div>
+          </div>
+          <div style="margin-top:14px;">
+            <div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:6px;">ประวัติการประเมินล่าสุด</div>
+            <div style="display:flex;flex-direction:column;gap:8px;">${historyHtml}</div>
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(modal);
+      const closeModal = () => modal.remove();
+      document.getElementById("closeRankDetailModalBtn").addEventListener("click", closeModal);
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) closeModal();
+      });
+    });
+  });
+}
+  function renderHistoryCards(list) {
+    const wrap = document.getElementById("historyCardsList");
+    if (!list.length) {
+      wrap.innerHTML = `<div style="text-align:center;padding:24px;color:#64748b;">ไม่พบประวัติการประเมินตามเงื่อนไขที่เลือก</div>`;
+      return;
+    }
+
+    wrap.innerHTML = list
+      .map((ev) => {
+        const loc = AppStore.getLocationById(ev.locationId);
+      const locName =
+        (loc && (loc.name || loc.title || loc.label)) ||
+        ev.locationName ||
+        ev.location_name ||
+        ev.areaName ||
+        "พื้นที่ไม่ระบุ";
+      const locZone = (loc && loc.zone) || ev.zone || ev.buildingName || "-";
+      const isSelected = selectedEvalIds.has(ev.id);
+      const rating = getRatingLabelByAvg(Number(ev.avgScore));
+      return `
+        <article class="history-card ${isSelected ? "selected" : ""}" data-eval-id="${ev.id}">
+          <div class="history-card-top">
+            <div>
+              <div style="font-size:12px;color:#0f766e;font-weight:600;">${ev.id} · ${locZone}</div>
+              <strong style="font-size:15px;">${locName}</strong>
+            </div>
+            <span class="score-badge-pill ${rating.cls}">${Number(ev.avgScore).toFixed(2)} · ${rating.text}</span>
+              <span style="margin-left:auto;white-space:nowrap;">${formatThaiDateTime(ev.timestamp)}</span>
+            </div>
+            ${ev.comment ? `<div style="margin-top:6px;font-size:12.5px;color:#475569;"><i class="fa-regular fa-comment"></i> ${ev.comment}</div>` : ""}
+          </article>
+        `;
+      })
+      .join("");
+
+    wrap.querySelectorAll(".history-card").forEach((card) => {
+      let pressTimer = null;
+      const evalId = card.dataset.evalId;
+
+      card.addEventListener("pointerdown", () => {
+        pressTimer = setTimeout(() => {
+          isMultiSelectMode = true;
+          toggleSelectEval(evalId);
+          updateMultiSelectUI();
+          renderHistoryCards(getFilteredEvaluations());
+        }, 520);
+      });
+
+      card.addEventListener("pointerup", () => clearTimeout(pressTimer));
+      card.addEventListener("pointerleave", () => clearTimeout(pressTimer));
+
+      card.addEventListener("click", () => {
+        if (isMultiSelectMode) {
+          toggleSelectEval(evalId);
+          updateMultiSelectUI();
+          renderHistoryCards(getFilteredEvaluations());
+        } else {
+          openEvalDetailModal(evalId);
+        }
+      });
+    });
+  }
+
+  function toggleSelectEval(id) {
+    if (selectedEvalIds.has(id)) selectedEvalIds.delete(id);
+    else selectedEvalIds.add(id);
+  }
+
+  function updateMultiSelectUI() {
+    const bar = document.getElementById("multiSelectActionBar");
+    const toggleBtn = document.getElementById("toggleSelectModeBtn");
+    bar.hidden = !isMultiSelectMode;
+    toggleBtn.classList.toggle("active", isMultiSelectMode);
+    document.getElementById("selectedCountLabel").textContent = `เลือกแล้ว ${selectedEvalIds.size} รายการ`;
+    document.getElementById("exportSelectedBtnNum").textContent = selectedEvalIds.size;
+    document.getElementById("exportSelectedExcelBtn").disabled = selectedEvalIds.size === 0;
+  }
+
+  // ==========================================
+  // MODAL 5: EVALUATION DETAIL WITH TEAM SNAPSHOT
+  // ==========================================
+  function openEvalDetailModal(evalId) {
+    const ev = AppStore.getState().evaluations.find((e) => e.id === evalId);
+    if (!ev) return;
+    const loc = AppStore.getLocationById(ev.locationId);
+    const members = getTeamMembersForEval(ev);
+    const rating = getRatingLabelByAvg(Number(ev.avgScore));
+
+    document.getElementById("evalDetailTitle").textContent = `รายละเอียดผลประเมินทีม (${ev.id})`;
+
+    const detailHeadingText = members.length >= 2 ? `รายละเอียดผลประเมินทีม (${ev.id})` : `รายละเอียดผลประเมิน (${ev.id})`;
+  document.getElementById("evalDetailTitle").textContent = detailHeadingText;
+
+  const teamMembersHtml = members.length
+    ? members
+        .map(
+          (m) => `
+          <div class="detail-team-member-row">
+            ${
+              m.photo
+                ? `<img src="${m.photo}" alt="${m.name}" class="detail-staff-photo">`
+                : `<div class="detail-staff-photo-placeholder"><i class="fa-solid fa-user-nurse"></i></div>`
+            }
+            <div style="min-width:0;flex:1;">
+              <div style="font-size:15.5px;font-weight:700;color:#0f172a;">${m.name}</div>
+              <div style="font-size:12.5px;color:#475569;">${m.note || (members.length >= 2 ? "สมาชิกทีมดูแลความสะอาดพื้นที่นี้" : "แม่บ้านผู้รับผิดชอบพื้นที่นี้")}</div>
+            </div>
+          </div>
+        `
+        )
+        .join("")
+    : `<div style="font-size:14px;color:#475569;">${members.length >= 2 ? "ยังไม่ได้ระบุแม่บ้านในทีม" : "ยังไม่ได้ระบุแม่บ้านผู้รับผิดชอบ"}</div>`;
+
+  const answersHtml = ev.answers
+    .map((a, idx) => {
+      const meta = getScoreMeta(a.score);
+      return `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px;background:#f8fafc;border-radius:10px;margin-bottom:8px;">
+          <span style="font-size:13.5px;"><strong>ข้อ ${idx + 1}:</strong> ${a.question}</span>
+          <span style="background:${meta.badgeBg};color:${meta.badgeColor};font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;white-space:nowrap;">
+            ${a.score} · ${meta.label}
+          </span>
+        </div>
+      `;
+    })
+    .join("");
+
+  const repListText = Array.isArray(ev.teamReplacements) && ev.teamReplacements.length
+    ? formatReplacementSummary(ev.teamReplacements)
+    : ev.replacementForStaffName || "";
+
+  const staffSectionLabel = members.length >= 2
+    ? `สมาชิกทีมผู้รับผิดชอบ ณ วันที่ประเมิน (${members.length} คน)`
+    : `แม่บ้านผู้รับผิดชอบ ณ วันที่ประเมิน (${members.length} คน)`;
+
+  document.getElementById("evalDetailBody").innerHTML = `
+    <div class="detail-staff-spotlight" style="flex-direction:column;align-items:stretch;gap:10px;">
+      <div style="font-size:12px;color:#0f766e;font-weight:600;">
+        <i class="fa-solid ${members.length >= 2 ? "fa-users" : "fa-user"}"></i> ${staffSectionLabel}
+      </div>
+      ${teamMembersHtml}
+      </div>
+      ${repListText ? `<div class="replacement-eval-notice"><strong><i class="fa-solid fa-people-arrows-left-right"></i> มีการปฏิบัติหน้าที่แทน</strong><span>รายละเอียด: ${repListText}</span></div>` : ""}
+
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px;margin-bottom:14px;font-size:13.5px;">
+        <div style="margin-bottom:4px;"><strong>จุดพื้นที่:</strong> ${loc ? `${loc.code} · ${loc.name} (${loc.zone})` : "-"}</div>
+        <div style="margin-bottom:4px;"><strong>วันที่และเวลาประเมิน:</strong> ${formatThaiDateTime(ev.timestamp)}</div>
+        <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
+          <strong>คะแนนเฉลี่ยทีม:</strong>
+          <span class="score-badge-pill ${rating.cls}">${Number(ev.avgScore).toFixed(2)} / 4.00 (${rating.text})</span>
+          <span style="font-size:12px;padding:3px 9px;border-radius:999px;background:${ev.resolved ? "#dcfce7" : "#fee2e2"};color:${ev.resolved ? "#15803d" : "#b91c1c"};font-weight:600;">
+            ${ev.resolved ? "สถานะ: ปกติ / แก้ไขแล้ว" : "สถานะ: รอปรับปรุง"}
+          </span>
+        </div>
+      </div>
+
+      <h4 style="margin:0 0 8px;font-size:14.5px;">คะแนนรายหัวข้อประเมิน</h4>
+      ${answersHtml}
+
+      ${
+        ev.comment
+          ? `<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px 12px;margin-top:10px;font-size:13px;">
+               <strong><i class="fa-solid fa-comment-dots"></i> ข้อเสนอแนะ / หมายเหตุ:</strong> ${ev.comment}
+             </div>`
+          : ""
+      }
+      ${
+        ev.photo
+          ? `<div style="margin-top:12px;">
+               <div style="font-size:13px;font-weight:600;margin-bottom:6px;">รูปภาพประกอบหน้างาน:</div>
+               <img src="${ev.photo}" alt="รูปหน้างาน" style="width:100%;max-height:240px;object-fit:cover;border-radius:12px;">
+             </div>`
+          : ""
+      }
+    `;
+
+    document.getElementById("evalDetailModal").hidden = false;
+  }
+
+  // ==========================================
+  // MODAL 6 & 7: INSPECT ISSUES + DOUBLE CONFIRMATION DIALOG
+  // ==========================================
+  function openInspectIssuesModal() {
+    const unresolved = getUnresolvedEvaluations();
+    const body = document.getElementById("inspectIssuesBody");
+
+    if (!unresolved.length) {
+      body.innerHTML = `
+        <div style="text-align:center;padding:28px 16px;">
+          <div style="font-size:42px;color:#16a34a;margin-bottom:8px;"><i class="fa-solid fa-circle-check"></i></div>
+          <h4 style="margin:0 0 6px;">ทุกพื้นที่ได้รับการแก้ไขเรียบร้อยแล้ว</h4>
+          <p style="margin:0;font-size:13.5px;color:#64748b;">ไม่มีรายการค้างปรับปรุงในขณะนี้</p>
+        </div>
+      `;
+    } else {
+      body.innerHTML = unresolved
+        .map((ev) => {
+          const loc = AppStore.getLocationById(ev.locationId);
+          const locName =
+            (loc && (loc.name || loc.title || loc.label)) ||
+            ev.locationName ||
+            ev.location_name ||
+            ev.areaName ||
+            "พื้นที่ไม่ระบุ";
+          const members = getTeamMembersForEval(ev);
+          const lowQuestions = ev.answers.filter((a) => Number(a.score) <= 2);
+          const avatarHtml = renderTeamAvatarsHtml(members, 3);
+
+          return `
+            <div style="border:1.5px solid #fecaca;background:#fffafa;border-radius:14px;padding:14px;margin-bottom:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                <div>
+                  <span style="font-size:11.5px;font-weight:600;color:#dc2626;">${ev.id} · ${formatThaiDateTime(ev.timestamp)}</span>
+                  <h4 style="margin:2px 0;font-size:15.5px;">${locName}</h4>
+                </div>
+                <span class="score-badge-pill score-poor">${Number(ev.avgScore).toFixed(2)} คะแนน</span>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:8px;margin:8px 0;font-size:13px;">
+                ${avatarHtml}
+                <span>ทีมผู้รับผิดชอบ: <strong>${formatTeamNames(members)}</strong></span>
+              </div>
+              ${ev.replacementForStaffName ? `<div class="replacement-eval-notice compact"><strong>ปฏิบัติหน้าที่แทน ${ev.replacementForStaffName}</strong></div>` : ""}
+
+              ${
+                lowQuestions.length
+                  ? `<div style="font-size:12.5px;color:#991b1b;background:#fee2e2;padding:8px 10px;border-radius:8px;margin-bottom:8px;">
+                       <strong>หัวข้อที่ต้องปรับปรุง:</strong>
+                       <ul style="margin:4px 0 0 18px;padding:0;">
+                         ${lowQuestions.map((q) => `<li>${q.question} (${q.score} คะแนน)</li>`).join("")}
+                       </ul>
+                     </div>`
+                  : ""
+              }
+
+              ${ev.comment ? `<div style="font-size:12.5px;color:#475569;margin-bottom:10px;">หมายเหตุ: ${ev.comment}</div>` : ""}
+
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn-secondary btn-full trigger-issue-detail-btn" data-eval-id="${ev.id}">
+                  <i class="fa-solid fa-circle-info"></i> ดูรายละเอียด
+                </button>
+                <button type="button" class="btn-confirm-green btn-full trigger-confirm-resolve-btn" data-eval-id="${ev.id}">
+                  <i class="fa-solid fa-check"></i> แก้ไขเรียบร้อย
+                </button>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      body.querySelectorAll(".trigger-issue-detail-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.getElementById("inspectIssuesModal").hidden = true;
+          openEvalDetailModal(btn.dataset.evalId);
+        });
+      });
+
+      body.querySelectorAll(".trigger-confirm-resolve-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          openConfirmResolveDialog(btn.dataset.evalId);
+        });
+      });
+    }
+
+    document.getElementById("inspectIssuesModal").hidden = false;
+  }
+
+  function openConfirmResolveDialog(evalId) {
+    const ev = AppStore.getState().evaluations.find((e) => e.id === evalId);
+    if (!ev) return;
+    const loc = AppStore.getLocationById(ev.locationId);
+    const members = getTeamMembersForEval(ev);
+
+    pendingResolveEvalId = evalId;
+    document.getElementById("confirmResolveSummary").innerHTML = `
+      <div><strong>รหัสรายการ:</strong> ${ev.id}</div>
+      <div><strong>พื้นที่:</strong> ${loc ? loc.name : "-"}</div>
+      <div><strong>ทีมผู้รับผิดชอบ:</strong> ${formatTeamNames(members)}</div>
+    `;
+    document.getElementById("confirmResolveModal").hidden = false;
+  }
+
+  // ==========================================
+  // VIEW 6: ADMIN MANAGE (LOCATIONS / FORMS / STAFF WITH TEAM SELECTION)
+  // ==========================================
+  function renderManageView() {
+    renderAdminLocations();
+    renderAdminForms();
+    renderAdminStaff();
+  }
+
+  function renderAdminLocations() {
+    const state = AppStore.getState();
+    const wrap = document.getElementById("adminLocationsList");
+    wrap.innerHTML = state.locations
+      .map((loc) => {
+        const teamIds = AppStore.normalizeLocationStaffIds(loc);
+        const members = teamIds.map((id) => AppStore.getStaffById(id)).filter(Boolean);
+        const form = AppStore.getFormById(loc.formId);
+        return `
+          <div class="admin-item-card">
+            <div style="min-width:0;">
+              <span class="spot-code-pill">${loc.code} · ${loc.building ? loc.building + " · " : ""}${loc.zone}</span>
+              <h4 style="margin:4px 0 2px;font-size:15px;">${loc.name}</h4>
+              <div style="font-size:12.5px;color:#64748b;">
+                ทีมแม่บ้าน (${members.length} คน): <strong>${formatTeamNames(members)}</strong> · แบบประเมิน: ${form ? form.title : "-"}
+              </div>
+            </div>
+            <div class="admin-item-actions">
+              <button type="button" class="btn-outline-sm btn-qr-loc" data-id="${loc.id}"><i class="fa-solid fa-qrcode"></i> QR</button>
+              <button type="button" class="btn-outline-sm btn-edit-loc" data-id="${loc.id}"><i class="fa-solid fa-pen"></i></button>
+              <button type="button" class="btn-danger-sm btn-del-loc" data-id="${loc.id}"><i class="fa-solid fa-trash"></i></button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    wrap.querySelectorAll(".btn-qr-loc").forEach((b) =>
+      b.addEventListener("click", () => openQrPreviewModal(b.dataset.id))
+    );
+    wrap.querySelectorAll(".btn-edit-loc").forEach((b) =>
+      b.addEventListener("click", () => openLocationModal(b.dataset.id))
+    );
+    wrap.querySelectorAll(".btn-del-loc").forEach((b) =>
+      b.addEventListener("click", () => {
+        if (confirm("ยืนยันลบจุดสแกนนี้ใช่หรือไม่?")) {
+          AppStore.deleteLocation(b.dataset.id);
+          renderManageView();
+          renderSpotPicker();
+          showToast("ลบจุดสแกนเรียบร้อย");
+        }
+      })
+    );
+  }
+
+  function renderAdminForms() {
+    const state = AppStore.getState();
+    const wrap = document.getElementById("adminFormsList");
+    wrap.innerHTML = state.forms
+      .map(
+        (f) => `
+        <div class="admin-item-card">
+          <div>
+            <h4 style="margin:0 0 2px;font-size:15px;">${f.title}</h4>
+            <div style="font-size:12.5px;color:#64748b;">${f.desc || "-"} (${f.questions.length} ข้อคำถาม)</div>
+          </div>
+          <div class="admin-item-actions">
+            <button type="button" class="btn-outline-sm btn-edit-frm" data-id="${f.id}"><i class="fa-solid fa-pen"></i> แก้ไข</button>
+            <button type="button" class="btn-danger-sm btn-del-frm" data-id="${f.id}"><i class="fa-solid fa-trash"></i></button>
+          </div>
+        </div>
+      `
+      )
+      .join("");
+
+    wrap.querySelectorAll(".btn-edit-frm").forEach((b) =>
+      b.addEventListener("click", () => openFormBuilderModal(b.dataset.id))
+    );
+    wrap.querySelectorAll(".btn-del-frm").forEach((b) =>
+      b.addEventListener("click", () => {
+        if (AppStore.getState().forms.length <= 1) {
+          showToast("ต้องมีชุดแบบประเมินอย่างน้อย 1 ชุด");
+          return;
+        }
+        if (confirm("ยืนยันลบชุดแบบประเมินนี้?")) {
+          AppStore.deleteForm(b.dataset.id);
+          renderManageView();
+          showToast("ลบชุดแบบประเมินแล้ว");
+        }
+      })
+    );
+  }
+
+  function renderAdminStaff() {
+    const state = AppStore.getState();
+    const wrap = document.getElementById("adminStaffList");
+    wrap.innerHTML = state.staff
+      .map((s) => {
+        const avatarHtml = s.photo
+          ? `<img src="${s.photo}" alt="${s.name}" class="admin-staff-avatar">`
+          : `<div class="admin-staff-avatar-placeholder"><i class="fa-solid fa-user-nurse"></i></div>`;
+
+        return `
+          <div class="admin-item-card">
+            <div class="admin-staff-card-left">
+              ${avatarHtml}
+              <div style="min-width:0;">
+                <h4 style="margin:0 0 2px;font-size:15px;">${s.name}</h4>
+                <div style="font-size:12.5px;color:#64748b;">${s.phone ? `โทร ${s.phone}` : "ไม่ระบุเบอร์โทร"} · ${s.responsibleArea || "ไม่ระบุพื้นที่รับผิดชอบ"}</div>
+                ${s.note ? `<div style="font-size:12px;color:#94a3b8;">หมายเหตุ: ${s.note}</div>` : ""}
+              </div>
+            </div>
+            <div class="admin-item-actions">
+              <button type="button" class="btn-outline-sm btn-edit-stf" data-id="${s.id}"><i class="fa-solid fa-pen"></i> แก้ไข</button>
+              <button type="button" class="btn-danger-sm btn-del-stf" data-id="${s.id}"><i class="fa-solid fa-trash"></i></button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    wrap.querySelectorAll(".btn-edit-stf").forEach((b) =>
+      b.addEventListener("click", () => openStaffModal(b.dataset.id))
+    );
+    wrap.querySelectorAll(".btn-del-stf").forEach((b) =>
+      b.addEventListener("click", () => {
+        if (confirm("ยืนยันลบรายชื่อแม่บ้านท่านนี้?")) {
+          AppStore.deleteStaff(b.dataset.id);
+          renderManageView();
+          renderSpotPicker();
+          showToast("ลบข้อมูลแม่บ้านแล้ว");
+        }
+      })
+    );
+  }
+
+  function openStaffModal(staffId) {
+    const stf = staffId ? AppStore.getStaffById(staffId) : null;
+    document.getElementById("staffModalTitle").textContent = stf ? "แก้ไขข้อมูลและรูปแม่บ้าน" : "เพิ่มข้อมูลแม่บ้าน";
+    document.getElementById("staffEditId").value = stf ? stf.id : "";
+    document.getElementById("staffNameInput").value = stf ? stf.name : "";
+    document.getElementById("staffPhoneInput").value = stf ? (stf.phone || "") : "";
+    document.getElementById("staffAreaInput").value = stf ? (stf.responsibleArea || "") : "";
+    document.getElementById("staffNoteInput").value = stf ? (stf.note || "") : "";
+    const attendanceBtn = document.getElementById("openStaffAttendanceBtn");
+    attendanceBtn.hidden = !stf;
+    attendanceBtn.dataset.staffId = stf ? stf.id : "";
+    document.getElementById("staffPhotoInput").value = "";
+
+    currentStaffPhotoData = stf && stf.photo ? stf.photo : "";
+    updateStaffModalPhotoPreview(currentStaffPhotoData);
+
+    document.getElementById("staffModal").hidden = false;
+  }
+
+  let attendanceStaffId = null;
+  let attendanceMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+  let attendanceSelectedDay = null;
+
+  function dateKeyForAttendance(date) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  }
+
+  function openStaffAttendance(staffId) {
+    const staff = AppStore.getStaffById(staffId);
+    if (!staff) return;
+    attendanceStaffId = staffId;
+    attendanceMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+    attendanceSelectedDay = null;
+    document.getElementById("staffModal").hidden = true;
+    document.getElementById("staffAttendanceTitle").textContent = `ปฏิทินการทำงาน · ${staff.name}`;
+    document.getElementById("staffAttendanceModal").hidden = false;
+    const replacementSelect = document.getElementById("attendanceReplacementSelect");
+    replacementSelect.innerHTML = `<option value="">ไม่ระบุผู้ทำงานแทน</option>` + AppStore.getState().staff.filter(s => s.id !== staffId).map(s => `<option value="${s.id}">${s.name}</option>`).join("");
+    renderStaffAttendance();
+  }
+
+  function renderStaffAttendance() {
+    if (!attendanceStaffId) return;
+    const year = attendanceMonth.getFullYear();
+    const month = attendanceMonth.getMonth();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const firstWeekday = new Date(year, month, 1).getDay();
+    const monthLabel = attendanceMonth.toLocaleDateString("th-TH", { month: "long", year: "numeric" });
+    document.getElementById("attendanceMonthLabel").textContent = monthLabel;
+    let leave = 0, absent = 0;
+    const todayKey = todayAttendanceKey();
+    const today = new Date();
+    const countedDays = year < today.getFullYear() || (year === today.getFullYear() && month < today.getMonth())
+      ? daysInMonth
+      : (year === today.getFullYear() && month === today.getMonth() ? today.getDate() : 0);
+    const cells = [];
+    ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"].forEach((d) => cells.push(`<div class="attendance-weekday">${d}</div>`));
+    for (let i = 0; i < firstWeekday; i++) cells.push('<div class="attendance-empty"></div>');
+    for (let day = 1; day <= daysInMonth; day++) {
+      const date = new Date(year, month, day);
+      const key = dateKeyForAttendance(date);
+      const status = AppStore.getAttendance(attendanceStaffId, key);
+      if (day <= countedDays && status === "leave") leave++;
+      if (day <= countedDays && status === "absent") absent++;
+      const selected = attendanceSelectedDay === key ? " selected" : "";
+      const isToday = key === todayKey ? " today" : "";
+      const record = AppStore.getAttendanceRecord(attendanceStaffId, key);
+      const replacement = record.replacementStaffId ? AppStore.getStaffById(record.replacementStaffId) : null;
+      const title = replacement ? `แทนโดย ${replacement.name}` : (key === todayKey ? "วันนี้" : "");
+      cells.push(`<button type="button" class="attendance-day ${status}${selected}${isToday}" data-attendance-date="${key}" aria-label="${day} ${status}${title ? " · " + title : ""}" title="${title}">${day}${isToday ? '<span class="today-tag">วันนี้</span>' : ""}</button>`);
+    }
+    document.getElementById("attendanceCalendar").innerHTML = cells.join("");
+    const present = Math.max(0, countedDays - leave - absent);
+    document.getElementById("attendanceSummary").innerHTML = `
+      <div class="attendance-stat present"><strong>${present}</strong><span>มาทำงาน</span></div>
+      <div class="attendance-stat leave"><strong>${leave}</strong><span>วันลา</span></div>
+      <div class="attendance-stat absent"><strong>${absent}</strong><span>ขาดงาน</span></div>`;
+    document.querySelectorAll("[data-attendance-date]").forEach((btn) => btn.addEventListener("click", () => {
+      attendanceSelectedDay = btn.dataset.attendanceDate;
+      const [y, m, d] = attendanceSelectedDay.split("-").map(Number);
+      document.getElementById("attendanceSelectedDate").textContent = new Date(y, m - 1, d).toLocaleDateString("th-TH", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+      const record = AppStore.getAttendanceRecord(attendanceStaffId, attendanceSelectedDay);
+      document.getElementById("attendanceReplacementSelect").value = record.replacementStaffId || "";
+      document.querySelectorAll("[data-attendance-status]").forEach((b) => b.classList.toggle("active", b.dataset.attendanceStatus === record.status));
+      document.getElementById("attendanceEditor").classList.add("active");
+      renderStaffAttendance();
+    }));
+    if (attendanceSelectedDay) {
+      const [y, m, d] = attendanceSelectedDay.split("-").map(Number);
+      document.getElementById("attendanceSelectedDate").textContent = new Date(y, m - 1, d).toLocaleDateString("th-TH", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+      document.getElementById("attendanceEditor").classList.add("active");
+      const record = AppStore.getAttendanceRecord(attendanceStaffId, attendanceSelectedDay);
+      document.getElementById("attendanceReplacementSelect").value = record.replacementStaffId || "";
+      document.querySelectorAll("[data-attendance-status]").forEach((b) => b.classList.toggle("active", b.dataset.attendanceStatus === record.status));
+      document.querySelector(".attendance-replacement-field").hidden = record.status === "present";
+    } else {
+      document.getElementById("attendanceReplacementSelect").value = "";
+      document.querySelectorAll("[data-attendance-status]").forEach((b) => b.classList.remove("active"));
+      document.querySelector(".attendance-replacement-field").hidden = true;
+      document.getElementById("attendanceSelectedDate").textContent = "เลือกวันที่ต้องการแก้ไข";
+      document.getElementById("attendanceEditor").classList.remove("active");
+    }
+  }
+
+  function updateStaffModalPhotoPreview(photoSrc) {
+    const img = document.getElementById("staffPhotoPreviewImg");
+    const placeholder = document.getElementById("staffPhotoPlaceholder");
+    const removeBtn = document.getElementById("removeStaffPhotoBtn");
+    if (photoSrc) {
+      img.src = photoSrc;
+      img.hidden = false;
+      placeholder.hidden = true;
+      removeBtn.hidden = false;
+    } else {
+      img.src = "";
+      img.hidden = true;
+      placeholder.hidden = false;
+      removeBtn.hidden = true;
+    }
+  }
+
+  function renderLocStaffMultiList() {
+    const state = AppStore.getState();
+    const listEl = document.getElementById("locStaffMultiList");
+    const countBadge = document.getElementById("locSelectedTeamCount");
+    if (countBadge) {
+      countBadge.textContent = `เลือกแล้ว ${selectedLocationStaffIds.length} คน`;
+    }
+    const q = (document.getElementById("locStaffSearchInput").value || "").trim().toLowerCase();
+    const filtered = state.staff.filter((s) => {
+      if (!q) return true;
+      return (
+        (s.name || "").toLowerCase().includes(q) ||
+        (s.responsibleArea || "").toLowerCase().includes(q) ||
+        (s.note || "").toLowerCase().includes(q)
+      );
+    });
+
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="team-empty-hint">ไม่พบรายชื่อแม่บ้านที่ค้นหา</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered
+      .map((s) => {
+        const checked = selectedLocationStaffIds.includes(s.id) ? "checked" : "";
+        return `
+          <label class="staff-check-item ${checked ? "is-checked" : ""}">
+            <input type="checkbox" class="loc-staff-checkbox" value="${s.id}" ${checked}>
+            ${s.photo ? `<img src="${s.photo}" alt="${s.name}" class="history-mini-avatar">` : `<i class="fa-solid fa-user-nurse"></i>`}
+            <span class="staff-check-info">
+              <strong>${s.name}</strong>
+              <small>${s.note || s.responsibleArea || "สมาชิกทีมปฏิบัติงาน"}</small>
+            </span>
+          </label>
+        `;
+      })
+      .join("");
+
+    listEl.querySelectorAll(".loc-staff-checkbox").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        if (cb.checked) {
+          if (!selectedLocationStaffIds.includes(cb.value)) selectedLocationStaffIds.push(cb.value);
+        } else {
+          selectedLocationStaffIds = selectedLocationStaffIds.filter((id) => id !== cb.value);
+        }
+        renderLocStaffMultiList();
+      });
+    });
+  }
+
+  function openLocationModal(locId) {
+    const state = AppStore.getState();
+    const loc = locId ? AppStore.getLocationById(locId) : null;
+    document.getElementById("locationModalTitle").textContent = loc ? "แก้ไขจุดสแกน QR และสมาชิกทีม" : "เพิ่มจุดสแกน QR ใหม่";
+    document.getElementById("locEditId").value = loc ? loc.id : "";
+    document.getElementById("locNameInput").value = loc ? loc.name : "";
+
+    const buildingInput = document.getElementById("locBuildingSelect");
+    const buildingList = document.getElementById("buildingOptionsList");
+    buildingList.innerHTML = "";
+    [...new Set(state.buildings || [])].forEach((name) => {
+      const option = document.createElement("option");
+      option.value = name;
+      buildingList.appendChild(option);
+    });
+    buildingInput.value = loc ? (loc.building || "") : "";
+
+    const zoneInput = document.getElementById("locZoneInput");
+    const zoneList = document.getElementById("zoneOptionsList");
+    zoneList.innerHTML = "";
+    [...new Set(state.zones || [])].forEach((name) => {
+      const option = document.createElement("option");
+      option.value = name;
+      zoneList.appendChild(option);
+    });
+    zoneInput.value = loc ? (loc.zone || "") : "";
+
+    const formSel = document.getElementById("locFormSelect");
+    formSel.innerHTML = state.forms.map((f) => `<option value="${f.id}">${f.title}</option>`).join("");
+    if (loc) formSel.value = loc.formId;
+
+    selectedLocationStaffIds = loc ? AppStore.normalizeLocationStaffIds(loc) : [];
+    document.getElementById("locStaffSearchInput").value = "";
+    renderLocStaffMultiList();
+
+    document.getElementById("locationModal").hidden = false;
+  }
+
+  function openFormBuilderModal(formId) {
+    const frm = formId ? AppStore.getFormById(formId) : null;
+    document.getElementById("formModalTitle").textContent = frm ? "แก้ไขชุดแบบประเมิน" : "สร้างชุดแบบประเมินใหม่";
+    document.getElementById("formEditId").value = frm ? frm.id : "";
+    document.getElementById("formTitleInput").value = frm ? frm.title : "";
+    document.getElementById("formDescInput").value = frm ? frm.desc : "";
+
+    const listWrap = document.getElementById("builderQuestionsList");
+    listWrap.innerHTML = "";
+    const questions = frm && frm.questions.length ? frm.questions : ["ความสะอาดเรียบร้อยโดยรวมของพื้นที่"];
+    questions.forEach((q) => appendBuilderQuestionRow(q));
+    document.getElementById("formBuilderModal").hidden = false;
+  }
+
+  function appendBuilderQuestionRow(val) {
+    const listWrap = document.getElementById("builderQuestionsList");
+    const row = document.createElement("div");
+    row.className = "builder-q-row";
+    row.innerHTML = `
+      <input type="text" class="input-text builder-q-input" placeholder="ระบุข้อคำถามประเมิน..." value="${val || ""}" required>
+      <button type="button" class="btn-danger-sm remove-q-row"><i class="fa-solid fa-xmark"></i></button>
+    `;
+    row.querySelector(".remove-q-row").addEventListener("click", () => {
+      if (listWrap.children.length > 1) {
+        row.remove();
+        document.getElementById("builderQuestionCount").textContent = listWrap.children.length;
+      }
+    });
+    listWrap.appendChild(row);
+    document.getElementById("builderQuestionCount").textContent = listWrap.children.length;
+  }
+
+  function openQrPreviewModal(locId) {
+    const loc = AppStore.getLocationById(locId);
+    if (!loc) return;
+    const baseUrl = window.location.href.split("?")[0];
+    const scanUrl = `${baseUrl}?loc=${encodeURIComponent(loc.id)}`;
+    document.getElementById("qrPreviewTitle").textContent = `QR Code · ${loc.code}`;
+    document.getElementById("qrPreviewMeta").textContent = `${loc.name} (${loc.zone})`;
+    document.getElementById("qrPreviewUrl").value = scanUrl;
+    document.getElementById("qrPreviewImg").src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(scanUrl)}`;
+    document.getElementById("testScanNowBtn").dataset.locId = loc.id;
+    document.getElementById("qrPreviewModal").hidden = false;
+  }
+
+  // ==========================================
+  // EXCEL EXPORT (รวมรายชื่อสมาชิกทีมทั้งหมด)
+  // ==========================================
+  function exportRecordsToExcel(records, fileName) {
+    if (!records.length) {
+      showToast("ไม่มีข้อมูลสำหรับส่งออก Excel");
+      return;
+    }
+    const rows = records.map((ev, i) => {
+      const loc = AppStore.getLocationById(ev.locationId);
+      const members = getTeamMembersForEval(ev);
+      const rating = getRatingLabelByAvg(Number(ev.avgScore));
+      return {
+        "ลำดับ": i + 1,
+        "รหัสประเมิน": ev.id,
+        "วันที่-เวลา": formatThaiDateTime(ev.timestamp),
+        "รหัสจุด": loc ? loc.code : "-",
+        "ชื่อพื้นที่": loc ? loc.name : "-",
+        "โซน": loc ? loc.zone : "-",
+        "ทีมแม่บ้านผู้รับผิดชอบ": formatTeamNames(members),
+        "จำนวนสมาชิกในทีม": members.length || 0,
+        "คะแนนเฉลี่ยทีม": Number(ev.avgScore).toFixed(2),
+        "ระดับผลประเมิน": rating.text,
+        "สถานะการแก้ไข": ev.resolved ? "เรียบร้อย" : "รอปรับปรุง",
+        "ข้อเสนอแนะ": ev.comment || "-"
+      };
+    });
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "รายงานผลการประเมินทีม");
+    XLSX.writeFile(wb, fileName);
+    showToast(`ดาวน์โหลด ${fileName} เรียบร้อย`);
+  }
+
+  // ==========================================
+  // INIT & EVENT BINDINGS
+  // ==========================================
+  document.addEventListener("DOMContentLoaded", async () => {
+    AppStore.load();
+
+    function refreshCurrentViewAfterCloudSync() {
+      updateNeedsFixBanner();
+      if (!document.getElementById("spotPickerView").hidden) {
+        renderSpotPicker();
+      }
+      if (!document.getElementById("reportsView").hidden) {
+        renderReportsView();
+      }
+      if (!document.getElementById("manageView").hidden) {
+        renderManageView();
+      }
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const rawQrLoc = (params.get("loc") || params.get("location") || params.get("spot") || "").trim();
+    const matchedQrLoc = rawQrLoc
+      ? AppStore.getState().locations.find(
+          (l) => l.id.toLowerCase() === rawQrLoc.toLowerCase() || l.code.toLowerCase() === rawQrLoc.toLowerCase()
+        )
+      : null;
+
+   if (matchedQrLoc) {
+  isQrGuestMode = true;
+  isAdminUnlocked = false;
+  const bottomNav = document.getElementById("bottomNavBar");
+  document.body.classList.add("qr-guest-mode");
+  if (bottomNav) {
+    bottomNav.classList.add("hidden");
+    bottomNav.hidden = true;
+    bottomNav.style.display = "none";
+  }
+  document.querySelectorAll('.bottom-nav-btn[data-nav-target="reports"], .bottom-nav-btn[data-nav-target="manage"]').forEach((el) => { el.hidden = true; });
+  document.querySelectorAll(".btn-back, .back-btn, #testModeBadge, .test-mode-badge").forEach((el) => {
+    el.classList.add("hidden");
+    el.style.display = "none";
+  });
+  updateHeaderRoleUI();
+  openEvaluateForLocation(matchedQrLoc.id, false);
+} else {
+  isQrGuestMode = false;
+  document.body.classList.remove("qr-guest-mode");
+  document.querySelectorAll(".bottom-nav-btn").forEach((el) => { el.hidden = false; });
+  const bottomNav = document.getElementById("bottomNavBar");
+  if (bottomNav) {
+    bottomNav.classList.remove("hidden");
+    bottomNav.hidden = false;
+    bottomNav.style.display = "";
+  }
+  document.querySelectorAll(".btn-back, .back-btn, #testModeBadge, .test-mode-badge").forEach((el) => {
+    el.classList.remove("hidden");
+    el.style.display = "";
+  });
+  updateHeaderRoleUI();
+  updateNeedsFixBanner();
+  renderSpotPicker();
+  switchView("spotPickerView");
+}
+
+
+    if (window.AppStore && typeof window.AppStore.syncFromCloud === "function") {
+      try {
+        await window.AppStore.syncFromCloud();
+        refreshCurrentViewAfterCloudSync();
+      } catch (syncErr) {
+        console.warn("Initial cloud sync skipped:", syncErr);
+      }
+    }
+
+    if (window.CloudSync && typeof window.CloudSync.subscribeChanges === "function") {
+      window.CloudSync.subscribeChanges(async () => {
+        if (window.AppStore && typeof window.AppStore.syncFromCloud === "function") {
+          await window.AppStore.syncFromCloud();
+          refreshCurrentViewAfterCloudSync();
+        }
+      });
+    }
+
+    document.getElementById("spotSearchInput").addEventListener("input", renderSpotPicker);
+    document.getElementById("locStaffSearchInput").addEventListener("input", renderLocStaffMultiList);
+
+    document.getElementById("backToPickerBtn").addEventListener("click", () => {
+      renderSpotPicker();
+      switchView("spotPickerView");
+    });
+
+    document.getElementById("evalPhotoInput").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const submitBtn = document.querySelector('#dynamicEvalForm button[type="submit"]');
+      isCompressingEvalPhoto = true;
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> กำลังเตรียมรูปภาพ...';
+      }
+      try {
+        const compressed = await compressImageFile(file, 640, 0.72);
+        if (compressed) {
+          currentEvalPhotoData = compressed;
+          document.getElementById("evalPhotoPreviewImg").src = currentEvalPhotoData;
+          document.getElementById("evalPhotoPreviewWrap").hidden = false;
+        } else {
+          currentEvalPhotoData = "";
+          showToast("ไม่สามารถโหลดรูปภาพนี้ได้ สามารถส่งประเมินต่อได้ทันที");
+        }
+      } finally {
+        isCompressingEvalPhoto = false;
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> ส่งผลการประเมิน';
+        }
+      }
+    });
+
+    document.getElementById("removeEvalPhotoBtn").addEventListener("click", () => {
+      currentEvalPhotoData = "";
+      document.getElementById("evalPhotoInput").value = "";
+      document.getElementById("evalPhotoPreviewWrap").hidden = true;
+    });
+
+    document.getElementById("dynamicEvalForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (isCompressingEvalPhoto) {
+        showToast("กำลังเตรียมรูปภาพ กรุณารอสักครู่...");
+        return;
+      }
+
+      const state = AppStore.getState();
+      const loc = AppStore.getLocationById(currentEvalLocationId) || state.locations[0];
+      if (!loc) {
+        showToast("ไม่พบข้อมูลจุดประเมิน");
+        return;
+      }
+      const form = AppStore.getFormById(loc.formId) || state.forms[0];
+      const questions = (form && Array.isArray(form.questions) && form.questions.length)
+        ? form.questions
+        : ["ความสะอาดเรียบร้อยโดยรวมของพื้นที่"];
+      const totalQ = questions.length;
+
+      if (Object.keys(currentAnswers).length < totalQ) {
+        const msg = document.getElementById("evalValidationMsg");
+        msg.innerHTML = `<i class="fa-solid fa-circle-exclamation"></i> กรุณาให้คะแนนให้ครบทุกข้อ (${Object.keys(currentAnswers).length}/${totalQ} ข้อ)`;
+        msg.hidden = false;
+        msg.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
+
+      const submitBtn = document.querySelector('#dynamicEvalForm button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+
+      try {
+        const answers = questions.map((qText, idx) => ({
+          question: qText,
+          score: Number(currentAnswers[idx]) || 4
+        }));
+        const avgScore = answers.reduce((s, a) => s + a.score, 0) / totalQ;
+
+        const assignment = AppStore.getLocationTeamInfo(loc.id, todayAttendanceKey());
+        const teamSnapshot = assignment.members.map((m) => ({
+          id: m.id,
+          name: m.name,
+          photo: m.photo || "",
+          note: m.note || ""
+        }));
+
+        const savedRecord = AppStore.addEvaluation({
+          locationId: loc.id,
+          staffId: assignment.staff ? assignment.staff.id : "",
+          teamStaffIds: assignment.activeStaffIds,
+          teamSnapshot,
+          teamReplacements: assignment.replacements,
+          originalStaffId: assignment.isReplacement && assignment.originalStaff ? assignment.originalStaff.id : "",
+          replacementForStaffId: assignment.isReplacement && assignment.originalStaff ? assignment.originalStaff.id : "",
+          replacementForStaffName: formatReplacementSummary(assignment.replacements),
+          attendanceStatusAtEvaluation: assignment.isReplacement ? assignment.status : "",
+          formId: form ? form.id : "frm-general",
+          avgScore,
+          comment: (document.getElementById("evalComment").value || "").trim(),
+          photo: currentEvalPhotoData || "",
+          answers
+        });
+
+        const rating = getRatingLabelByAvg(savedRecord.avgScore);
+        const members = getTeamMembersForEval(savedRecord);
+        document.getElementById("successSummaryCard").innerHTML = `
+          <div><strong>รหัสอ้างอิง:</strong> ${savedRecord.id}</div>
+          <div><strong>จุดประเมิน:</strong> ${loc.name}</div>
+          <div><strong>ทีมผู้รับผิดชอบ:</strong> ${formatTeamNames(members)}</div>
+          ${savedRecord.replacementForStaffName ? `<div class="replacement-eval-notice compact"><strong>ปฏิบัติหน้าที่แทน (${savedRecord.replacementForStaffName})</strong></div>` : ""}
+          <div><strong>คะแนนเฉลี่ยทีม:</strong> ${savedRecord.avgScore.toFixed(2)} / 4.00 (${rating.text})</div>
+        `;
+
+        const adminActionsEl = document.getElementById("successAdminActions");
+        if (adminActionsEl) {
+          if (isQrGuestMode) {
+            const bottomNav = document.getElementById("bottomNavBar");
+            if (bottomNav) {
+              bottomNav.classList.add("hidden");
+              bottomNav.hidden = true;
+              bottomNav.style.display = "none";
+            }
+            adminActionsEl.hidden = false;
+            adminActionsEl.style.display = "flex";
+            const reportBtn = document.getElementById("goToReportAfterEvalBtn");
+            if (reportBtn) reportBtn.hidden = true;
+            const nextBtn = document.getElementById("evalAnotherSpotBtn");
+            if (nextBtn) nextBtn.textContent = "ประเมินจุดอื่น";
+          } else {
+            const reportBtn = document.getElementById("goToReportAfterEvalBtn");
+            if (reportBtn) reportBtn.hidden = false;
+            adminActionsEl.hidden = false;
+            adminActionsEl.style.display = "";
+          }
+        }
+
+        try {
+          updateNeedsFixBanner();
+        } catch (bannerErr) {
+          console.warn("Banner update skipped:", bannerErr);
+        }
+
+        switchView("successView");
+        window.scrollTo(0, 0);
+      } catch (err) {
+        console.error("Submit error:", err);
+        showToast("เกิดข้อผิดพลาดในการบันทึก กรุณาลองกดส่งอีกครั้ง");
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+
+    document.getElementById("evalAnotherSpotBtn").addEventListener("click", () => {
+      currentEvalLocationId = null;
+      // QR guest จะยังคงเป็นผู้ประเมินทั่วไป และเลือกจุดถัดไปได้โดยไม่ต้องสแกนใหม่
+      window.history.replaceState({}, "", window.location.pathname);
+      if (isQrGuestMode) {
+        document.body.classList.add("qr-guest-mode");
+        const bottomNav = document.getElementById("bottomNavBar");
+        if (bottomNav) {
+          bottomNav.classList.add("hidden");
+          bottomNav.hidden = true;
+          bottomNav.style.display = "none";
+        }
+        document.querySelectorAll('.bottom-nav-btn[data-nav-target="reports"], .bottom-nav-btn[data-nav-target="manage"]').forEach((el) => { el.hidden = true; });
+      } else {
+        document.getElementById("bottomNavBar").classList.remove("hidden");
+        document.getElementById("bottomNavBar").hidden = false;
+        document.getElementById("bottomNavBar").style.display = "";
+      }
+      setActiveBottomNav("evaluate");
+      renderSpotPicker();
+      switchView("spotPickerView");
+      window.scrollTo(0, 0);
+    });
+
+
+    document.getElementById("goToReportAfterEvalBtn").addEventListener("click", () => {
+      setActiveBottomNav("reports");
+      renderReportsView();
+      switchView("reportsView");
+    });
+
+    document.querySelectorAll(".bottom-nav-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.dataset.navTarget;
+        if (target === "evaluate") {
+          setActiveBottomNav("evaluate");
+          if (isQrGuestMode && currentEvalLocationId) {
+            openEvaluateForLocation(currentEvalLocationId, false);
+          } else {
+            renderSpotPicker();
+            switchView("spotPickerView");
+          }
+          return;
+        }
+
+        if (!isAdminUnlocked) {
+          pendingAdminTarget = target;
+          document.getElementById("adminPasscodeInput").value = "";
+          document.getElementById("adminLoginError").hidden = true;
+          switchView("adminLoginView");
+          return;
+        }
+
+        setActiveBottomNav(target);
+        if (target === "reports") {
+          renderReportsView();
+          switchView("reportsView");
+        } else if (target === "manage") {
+          renderManageView();
+          switchView("manageView");
+        }
+      });
+    });
+
+    document.getElementById("adminLoginForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const pass = document.getElementById("adminPasscodeInput").value;
+      if (pass === ADMIN_PASSCODE) {
+        isAdminUnlocked = true;
+        updateHeaderRoleUI();
+        const dest = pendingAdminTarget || "reports";
+        setActiveBottomNav(dest);
+        if (dest === "reports") {
+          renderReportsView();
+          switchView("reportsView");
+        } else {
+          renderManageView();
+          switchView("manageView");
+        }
+      } else {
+        document.getElementById("adminLoginError").hidden = false;
+      }
+    });
+
+    document.getElementById("cancelAdminLoginBtn").addEventListener("click", () => {
+      setActiveBottomNav("evaluate");
+      if (currentEvalLocationId) openEvaluateForLocation(currentEvalLocationId, !isQrGuestMode);
+      else switchView("spotPickerView");
+    });
+
+    document.querySelectorAll(".period-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        document.querySelectorAll(".period-chip").forEach((c) => c.classList.remove("active"));
+        chip.classList.add("active");
+        currentPeriodFilter = chip.dataset.period;
+        document.getElementById("customDateRangeBox").hidden = currentPeriodFilter !== "custom";
+        renderReportsView();
+      });
+    });
+
+    ["repFilterLocation", "repFilterStaff", "repFilterExactDay", "repFilterMonth", "repFilterDateFrom", "repFilterDateTo", "repFilterTimeFrom", "repFilterTimeTo"].forEach((id) => {
+      document.getElementById(id).addEventListener("change", renderReportsView);
+    });
+
+    document.getElementById("applyReportSearchBtn").addEventListener("click", renderReportsView);
+    document.getElementById("resetReportFiltersBtn").addEventListener("click", () => {
+     currentPeriodFilter = "thisMonth";
+    syncPeriodChipsUI();
+      document.getElementById("customDateRangeBox").hidden = true;
+      ["repFilterLocation", "repFilterStaff", "repFilterExactDay", "repFilterMonth", "repFilterDateFrom", "repFilterDateTo", "repFilterTimeFrom", "repFilterTimeTo", "repKeywordSearch"].forEach((id) => {
+        document.getElementById(id).value = "";
+      });
+      renderReportsView();
+    });
+
+    document.getElementById("toggleSelectModeBtn").addEventListener("click", () => {
+      isMultiSelectMode = !isMultiSelectMode;
+      if (!isMultiSelectMode) selectedEvalIds.clear();
+      updateMultiSelectUI();
+      renderHistoryCards(getFilteredEvaluations());
+    });
+
+    document.getElementById("selectAllHistoryBtn").addEventListener("click", () => {
+      getFilteredEvaluations().forEach((ev) => selectedEvalIds.add(ev.id));
+      updateMultiSelectUI();
+      renderHistoryCards(getFilteredEvaluations());
+    });
+
+    document.getElementById("cancelSelectModeBtn").addEventListener("click", () => {
+      isMultiSelectMode = false;
+      selectedEvalIds.clear();
+      updateMultiSelectUI();
+      renderHistoryCards(getFilteredEvaluations());
+    });
+
+    document.getElementById("exportSelectedExcelBtn").addEventListener("click", () => {
+      const chosen = AppStore.getState().evaluations.filter((ev) => selectedEvalIds.has(ev.id));
+      exportRecordsToExcel(chosen, "maid_selected_evaluations.xlsx");
+    });
+
+    document.getElementById("exportTodayExcelBtn").addEventListener("click", () => {
+      const now = new Date();
+      const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const todayList = AppStore.getState().evaluations.filter((ev) => new Date(ev.timestamp) >= startToday);
+      exportRecordsToExcel(todayList, "maid_today_evaluations.xlsx");
+    });
+
+    document.getElementById("exportMonthExcelBtn").addEventListener("click", () => {
+      const now = new Date();
+      const monthList = AppStore.getState().evaluations.filter((ev) => {
+        const d = new Date(ev.timestamp);
+        return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+      });
+      exportRecordsToExcel(monthList, "maid_month_evaluations.xlsx");
+    });
+
+    document.getElementById("exportFilteredExcelBtn").addEventListener("click", () => {
+      exportRecordsToExcel(getFilteredEvaluations(), "maid_filtered_evaluations.xlsx");
+    });
+
+    document.getElementById("openInspectModalBtn").addEventListener("click", openInspectIssuesModal);
+    document.getElementById("kpiDangerCardBtn").addEventListener("click", openInspectIssuesModal);
+
+    document.getElementById("cancelConfirmResolveBtn").addEventListener("click", () => {
+      pendingResolveEvalId = null;
+      document.getElementById("confirmResolveModal").hidden = true;
+    });
+
+    document.getElementById("proceedConfirmResolveBtn").addEventListener("click", () => {
+      if (!pendingResolveEvalId) return;
+      AppStore.markEvaluationResolved(pendingResolveEvalId);
+      pendingResolveEvalId = null;
+      document.getElementById("confirmResolveModal").hidden = true;
+      openInspectIssuesModal();
+      renderReportsView();
+      showToast("ยืนยันแก้ไขปัญหาเรียบร้อยแล้ว");
+    });
+
+    document.querySelectorAll(".seg-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".seg-tab").forEach((t) => t.classList.remove("active"));
+        tab.classList.add("active");
+        document.querySelectorAll(".admin-tab-panel").forEach((p) => {
+          p.hidden = p.id !== tab.dataset.adminTab;
+        });
+      });
+    });
+
+    document.getElementById("openNewLocationModalBtn").addEventListener("click", () => openLocationModal(null));
+    document.getElementById("resetSeedDataBtn").addEventListener("click", () => {
+      if (confirm("ต้องการคืนค่าข้อมูลจำลองทั้งหมด (รวมรูปหน้าแม่บ้านเริ่มต้น) ใช่หรือไม่?")) {
+        AppStore.resetToSeed();
+        renderManageView();
+        renderSpotPicker();
+        updateNeedsFixBanner();
+        showToast("คืนค่าข้อมูลจำลองเรียบร้อย");
+      }
+    });
+
+    document.getElementById("locationForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      AppStore.saveLocation({
+        id: document.getElementById("locEditId").value || null,
+        name: document.getElementById("locNameInput").value.trim(),
+        building: document.getElementById("locBuildingSelect").value.trim(),
+        zone: document.getElementById("locZoneInput").value.trim(),
+        formId: document.getElementById("locFormSelect").value,
+        staffIds: [...selectedLocationStaffIds]
+      });
+      document.getElementById("locationModal").hidden = true;
+      renderManageView();
+      renderSpotPicker();
+      showToast("บันทึกจุดสแกนและสมาชิกทีมเรียบร้อย");
+    });
+
+    document.getElementById("openNewFormModalBtn").addEventListener("click", () => openFormBuilderModal(null));
+    document.getElementById("addQuestionRowBtn").addEventListener("click", () => appendBuilderQuestionRow(""));
+    document.getElementById("formBuilderForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const questions = [...document.querySelectorAll(".builder-q-input")]
+        .map((inp) => inp.value.trim())
+        .filter(Boolean);
+      if (!questions.length) return;
+      AppStore.saveForm({
+        id: document.getElementById("formEditId").value || null,
+        title: document.getElementById("formTitleInput").value.trim(),
+        desc: document.getElementById("formDescInput").value.trim(),
+        questions
+      });
+      document.getElementById("formBuilderModal").hidden = true;
+      renderManageView();
+      showToast("บันทึกชุดแบบประเมินเรียบร้อย");
+    });
+
+    document.getElementById("openNewStaffModalBtn").addEventListener("click", () => openStaffModal(null));
+
+    document.getElementById("staffPhotoInput").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      currentStaffPhotoData = await compressImageFile(file, 360, 0.82);
+      updateStaffModalPhotoPreview(currentStaffPhotoData);
+    });
+
+    document.getElementById("removeStaffPhotoBtn").addEventListener("click", () => {
+      currentStaffPhotoData = "";
+      document.getElementById("staffPhotoInput").value = "";
+      updateStaffModalPhotoPreview("");
+    });
+
+    document.getElementById("staffForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      AppStore.saveStaff({
+        id: document.getElementById("staffEditId").value || null,
+        name: document.getElementById("staffNameInput").value.trim(),
+        phone: document.getElementById("staffPhoneInput").value.trim(),
+        responsibleArea: document.getElementById("staffAreaInput").value.trim(),
+        note: document.getElementById("staffNoteInput").value.trim(),
+        photo: currentStaffPhotoData
+      });
+      document.getElementById("staffModal").hidden = true;
+      renderManageView();
+      renderSpotPicker();
+      if (!document.getElementById("reportsView").hidden) {
+        renderReportsView();
+      }
+      showToast("บันทึกข้อมูลและรูปแม่บ้านเรียบร้อย");
+    });
+
+    document.getElementById("openStaffAttendanceBtn").addEventListener("click", (e) => openStaffAttendance(e.currentTarget.dataset.staffId));
+    document.getElementById("attendancePrevMonth").addEventListener("click", () => { attendanceMonth = new Date(attendanceMonth.getFullYear(), attendanceMonth.getMonth() - 1, 1); attendanceSelectedDay = null; renderStaffAttendance(); });
+    document.getElementById("attendanceNextMonth").addEventListener("click", () => { attendanceMonth = new Date(attendanceMonth.getFullYear(), attendanceMonth.getMonth() + 1, 1); attendanceSelectedDay = null; renderStaffAttendance(); });
+    document.querySelectorAll("[data-attendance-status]").forEach((btn) => btn.addEventListener("click", () => {
+      if (!attendanceStaffId || !attendanceSelectedDay) { showToast("กรุณาเลือกวันที่ในปฏิทินก่อน"); return; }
+      document.querySelectorAll("[data-attendance-status]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const replacementWrap = document.querySelector(".attendance-replacement-field");
+      replacementWrap.hidden = btn.dataset.attendanceStatus === "present";
+      if (btn.dataset.attendanceStatus === "present") document.getElementById("attendanceReplacementSelect").value = "";
+    }));
+    document.getElementById("saveAttendanceChangeBtn").addEventListener("click", () => {
+      if (!attendanceStaffId || !attendanceSelectedDay) { showToast("กรุณาเลือกวันที่ในปฏิทินก่อน"); return; }
+      const active = document.querySelector("[data-attendance-status].active");
+      if (!active) { showToast("กรุณาเลือกสถานะการทำงาน"); return; }
+      const status = active.dataset.attendanceStatus;
+      const replacementId = status === "present" ? "" : document.getElementById("attendanceReplacementSelect").value;
+      if (replacementId === attendanceStaffId) { showToast("ไม่สามารถเลือกแม่บ้านคนเดิมเป็นผู้ทำงานแทนได้"); return; }
+      AppStore.setAttendance(attendanceStaffId, attendanceSelectedDay, status, replacementId);
+      renderStaffAttendance();
+      renderSpotPicker();
+      renderManageView();
+      if (!document.getElementById("reportsView").hidden) renderReportsView();
+      showToast("ยืนยันบันทึกสถานะและผู้ทำงานแทนเรียบร้อย");
+    });
+    const replacementSelect = document.getElementById("attendanceReplacementSelect");
+    replacementSelect.innerHTML = `<option value="">ไม่ระบุผู้ทำงานแทน</option>` + AppStore.getState().staff.filter(s => s.id !== attendanceStaffId).map(s => `<option value="${s.id}">${s.name}</option>`).join("");
+    document.getElementById("backToStaffEditBtn").addEventListener("click", () => {
+      document.getElementById("staffAttendanceModal").hidden = true;
+      document.getElementById("staffModal").hidden = false;
+    });
+
+    document.getElementById("copyQrUrlBtn").addEventListener("click", () => {
+      const inp = document.getElementById("qrPreviewUrl");
+      inp.select();
+      navigator.clipboard?.writeText(inp.value);
+      showToast("คัดลอกลิงก์ QR Code แล้ว");
+    });
+
+    document.getElementById("testScanNowBtn").addEventListener("click", (e) => {
+      const locId = e.currentTarget.dataset.locId;
+      document.getElementById("qrPreviewModal").hidden = true;
+      openEvaluateForLocation(locId, true);
+    });
+
+    const multiSelectBar = document.getElementById("multiSelectActionBar");
+  if (multiSelectBar && !document.getElementById("deleteSelectedEvalsBtn")) {
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.id = "deleteSelectedEvalsBtn";
+    delBtn.textContent = "ลบที่เลือก";
+    delBtn.style.cssText = "background:#dc2626;color:#ffffff;border:none;border-radius:8px;padding:6px 12px;font-size:12.5px;font-weight:600;cursor:pointer;";
+
+    const executeDeleteEvaluations = async (idsToDelete) => {
+      const idSet = new Set(idsToDelete);
+      const state = AppStore.getState();
+      state.evaluations = (state.evaluations || []).filter((ev) => !idSet.has(ev.id));
+      if (typeof AppStore.saveState === "function") {
+        AppStore.saveState(state);
+      }
+
+      if (window.SupabaseSync && typeof window.SupabaseSync.deleteEvaluations === "function") {
+        try {
+          await window.SupabaseSync.deleteEvaluations(idsToDelete);
+        } catch (err) {
+          console.error("Supabase deleteEvaluations error:", err);
+        }
+      } else if (window.SupabaseSync && typeof window.SupabaseSync.deleteEvaluation === "function") {
+        for (const id of idsToDelete) {
+          try {
+            await window.SupabaseSync.deleteEvaluation(id);
+          } catch (err) {
+            console.error("Supabase deleteEvaluation error:", err);
+          }
+        }
+      }
+
+      selectedEvalIds.clear();
+      isMultiSelectMode = false;
+      updateMultiSelectUI();
+      if (typeof renderReportsView === "function") renderReportsView();
+      showToast(`ลบประวัติการประเมิน ${idsToDelete.length} รายการเรียบร้อยแล้ว`);
+    };
+
+    delBtn.addEventListener("click", () => {
+      if (!selectedEvalIds.size) {
+        showToast("กรุณาเลือกรายการประเมินที่ต้องการลบก่อน");
+        return;
+      }
+      const idsToDelete = Array.from(selectedEvalIds);
+
+      const oldConfirm = document.getElementById("confirmDeleteEvalsModal");
+      if (oldConfirm) oldConfirm.remove();
+
+      const modal = document.createElement("div");
+      modal.id = "confirmDeleteEvalsModal";
+      modal.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;";
+      modal.innerHTML = `
+        <div style="background:#ffffff;width:100%;max-width:400px;border-radius:16px;padding:20px;box-shadow:0 20px 45px rgba(15,23,42,0.28);text-align:center;">
+          <div style="width:48px;height:48px;border-radius:999px;background:#fee2e2;color:#dc2626;display:flex;align-items:center;justify-content:center;margin:0 auto 12px;font-size:20px;">
+            <i class="fa-solid fa-trash-can"></i>
+          </div>
+          <div style="font-size:16px;font-weight:700;color:#0f172a;margin-bottom:6px;">ยืนยันการลบประวัติการประเมิน</div>
+          <div style="font-size:13.5px;color:#475569;line-height:1.5;margin-bottom:18px;">
+            คุณต้องการลบประวัติการประเมินที่เลือกจำนวน <strong style="color:#dc2626;">${idsToDelete.length} รายการ</strong> จริงใช่หรือไม่?<br>
+            <span style="font-size:12px;color:#94a3b8;">เมื่อลบแล้วข้อมูลจะถูกลบออกจากระบบทันทีและไม่สามารถกู้คืนได้</span>
+          </div>
+          <div style="display:flex;gap:10px;justify-content:center;">
+            <button type="button" id="cancelDeleteEvalsBtn" style="flex:1;padding:10px 14px;border-radius:10px;border:1px solid #cbd5e1;background:#ffffff;color:#334155;font-size:13.5px;font-weight:600;cursor:pointer;">ยกเลิก</button>
+            <button type="button" id="confirmDeleteEvalsBtn" style="flex:1;padding:10px 14px;border-radius:10px;border:none;background:#dc2626;color:#ffffff;font-size:13.5px;font-weight:600;cursor:pointer;">ยืนยันการลบ</button>
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(modal);
+      const closeModal = () => modal.remove();
+
+      document.getElementById("cancelDeleteEvalsBtn").addEventListener("click", closeModal);
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) closeModal();
+      });
+
+      document.getElementById("confirmDeleteEvalsBtn").addEventListener("click", async () => {
+        const confirmBtn = document.getElementById("confirmDeleteEvalsBtn");
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = "กำลังลบ...";
+        await executeDeleteEvaluations(idsToDelete);
+        closeModal();
+      });
+    });
+
+    multiSelectBar.appendChild(delBtn);
+  }
+
+  const qrResultBox = document.getElementById("qrScanResult") || document.getElementById("evalSuccessBox") || document.getElementById("submitSuccessBanner");
+  if (qrResultBox && !document.getElementById("pickAnotherSpotAfterQrBtn")) {
+    const nextSpotBtn = document.createElement("button");
+    nextSpotBtn.type = "button";
+    nextSpotBtn.id = "pickAnotherSpotAfterQrBtn";
+    nextSpotBtn.textContent = "เลือกประเมินพื้นที่จุดอื่น";
+    nextSpotBtn.style.cssText = "margin-top:10px;background:#0f766e;color:#ffffff;border:none;border-radius:10px;padding:10px 14px;font-size:13.5px;font-weight:600;cursor:pointer;";
+    nextSpotBtn.addEventListener("click", () => {
+      const params = new URLSearchParams(window.location.search);
+      params.delete("loc");
+      params.delete("spot");
+      params.delete("qr");
+      const nextUrl = `${window.location.pathname}${params.toString() ? "?" + params.toString() : ""}`;
+      window.history.replaceState({}, "", nextUrl);
+      if (typeof showView === "function") showView("pickerView");
+      if (typeof renderSpotPicker === "function") renderSpotPicker();
+    });
+    qrResultBox.appendChild(nextSpotBtn);
+  }
+    document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById(btn.dataset.closeModal).hidden = true;
+      });
+    });
+  });
+})();
