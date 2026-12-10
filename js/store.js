@@ -318,7 +318,17 @@
 
   function addEvaluation(evalRecord) {
     const state = getState();
-    const nextCode = "EV-" + (1000 + state.evaluations.length + 1);
+    // ใช้รหัสเฉพาะต่อการประเมินแต่ละครั้ง ป้องกันรหัสชนกันเมื่อหลายอุปกรณ์บันทึกพร้อมกัน
+    const createUniqueEvaluationId = () => {
+      let id = "";
+      do {
+        const randomPart = (typeof crypto !== "undefined" && crypto.randomUUID)
+          ? crypto.randomUUID()
+          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+        id = `EV-${randomPart}`;
+      } while (state.evaluations.some((item) => item && item.id === id));
+      return id;
+    };
     const hasLowItem = evalRecord.answers.some((a) => Number(a.score) <= 2);
     const needsFix = evalRecord.avgScore < 2.5 || hasLowItem;
 
@@ -331,8 +341,9 @@
     const teamStaffIds = snapshotMembers.map((m) => m.id);
 
     const record = {
-      id: nextCode,
+      id: createUniqueEvaluationId(),
       locationId: evalRecord.locationId,
+      locationName: (getLocationById(evalRecord.locationId) || {}).name || evalRecord.locationName || "",
       staffId: teamStaffIds[0] || evalRecord.staffId || "",
       teamStaffIds,
       teamSnapshot: snapshotMembers,

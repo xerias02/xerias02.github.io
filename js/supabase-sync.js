@@ -11,7 +11,7 @@ window.CloudSync = {
     const row = {
       id: record.id,
       location_id: record.locationId || "",
-      location_name: record.locationId || "",
+      location_name: record.locationName || record.locationId || "",
       team_members: record.teamSnapshot || [],
       scores: {
         avgScore: record.avgScore,

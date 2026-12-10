@@ -573,19 +573,28 @@
 
   function renderChartsAndRanks(list) {
     const state = AppStore.getState();
-    const byLoc = {};
+    const byLoc = new Map();
+    const locationsById = new Map((state.locations || []).map((loc) => [String(loc.id), loc]));
+
+    // สรุปจากประวัติที่ผ่านตัวกรองจริง เพื่อให้พื้นที่ใหม่ที่มีผลประเมินแสดงบนกราฟได้ทันที
     list.forEach((ev) => {
-      if (!byLoc[ev.locationId]) byLoc[ev.locationId] = [];
-      byLoc[ev.locationId].push(Number(ev.avgScore));
+      const locationId = String(ev.locationId || ev.location_id || ev.locationName || ev.location_name || "unknown");
+      if (!byLoc.has(locationId)) byLoc.set(locationId, []);
+      byLoc.get(locationId).push(ev);
     });
 
-    const locStats = state.locations
-      .map((loc) => {
-        const arr = byLoc[loc.id] || [];
-        const avg = arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
-        return { loc, avg, count: arr.length };
-      })
-      .filter((item) => item.avg !== null);
+    const locStats = Array.from(byLoc.entries()).map(([locationId, evaluations]) => {
+      const loc = locationsById.get(locationId) || {
+        id: locationId,
+        name: evaluations.find((ev) => ev.locationName || ev.location_name)?.locationName
+          || evaluations.find((ev) => ev.location_name)?.location_name
+          || locationId,
+        zone: evaluations.find((ev) => ev.zone)?.zone || ""
+      };
+      const scores = evaluations.map((ev) => Number(ev.avgScore) || 0);
+      const avg = scores.reduce((sum, score) => sum + score, 0) / scores.length;
+      return { loc, avg, count: evaluations.length };
+    });
 
    const lowItems = [...locStats].filter((i) => i.avg < 3.2).sort((a, b) => a.avg - b.avg);
   document.getElementById("lowChartBarCountBadge").textContent = `${getUnresolvedEvaluations().length} จุด`;
@@ -602,7 +611,7 @@
   areaChartInstance = new Chart(ctxArea, {
     type: "bar",
     data: {
-      labels: chartSource.map((i) => i.loc.name),
+      labels: chartSource.map((i) => `${i.loc.name} (${i.count} ครั้ง)`),
       datasets: [
         {
           label: "คะแนนเฉลี่ยพื้นที่ (เต็ม 4.00)",
@@ -1679,12 +1688,23 @@
             adminActionsEl.hidden = false;
             adminActionsEl.style.display = "flex";
             const reportBtn = document.getElementById("goToReportAfterEvalBtn");
-            if (reportBtn) reportBtn.hidden = true;
+            if (reportBtn) {
+              // ซ่อนปุ่มรายงานอย่างเด็ดขาดในโหมด QR Guest
+              reportBtn.hidden = true;
+              reportBtn.disabled = true;
+              reportBtn.setAttribute("aria-hidden", "true");
+              reportBtn.style.setProperty("display", "none", "important");
+            }
             const nextBtn = document.getElementById("evalAnotherSpotBtn");
             if (nextBtn) nextBtn.textContent = "ประเมินจุดอื่น";
           } else {
             const reportBtn = document.getElementById("goToReportAfterEvalBtn");
-            if (reportBtn) reportBtn.hidden = false;
+            if (reportBtn) {
+              reportBtn.hidden = false;
+              reportBtn.disabled = false;
+              reportBtn.removeAttribute("aria-hidden");
+              reportBtn.style.removeProperty("display");
+            }
             adminActionsEl.hidden = false;
             adminActionsEl.style.display = "";
           }
