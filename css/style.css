@@ -2057,3 +2057,72 @@ body.qr-guest-mode #bottomNavBar.hidden {
     gap: 8px;
   }
 }
+
+
+/* Report filters: staff/person/team picker and scalable area list */
+.report-staff-filter-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  min-height: 42px;
+  text-align: left;
+  cursor: pointer;
+}
+.report-staff-filter-trigger span { flex: 1; }
+.report-staff-filter-modal { max-width: 480px; }
+.report-staff-filter-results {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 42vh;
+  overflow-y: auto;
+  margin-top: 12px;
+}
+.report-staff-result {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.report-staff-result:hover, .report-staff-result:focus-visible {
+  border-color: var(--primary);
+  background: var(--primary-soft, #f0fdfa);
+}
+.report-staff-result span { color: var(--muted); font-size: 12px; }
+.area-score-item.rank-clickable { cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease; }
+.area-score-item.rank-clickable:hover, .area-score-item.rank-clickable:focus-visible {
+  border-color: var(--primary);
+  box-shadow: 0 3px 12px rgba(15, 118, 110, .10);
+  outline: none;
+}
+.area-comparison-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.area-page-controls { display: flex; align-items: center; gap: 8px; }
+.area-page-controls button {
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.area-page-controls button:disabled { opacity: .4; cursor: not-allowed; }
+@media (max-width: 480px) {
+  .area-comparison-pagination { align-items: flex-start; flex-direction: column; }
+  .report-staff-filter-modal { padding: 16px; }
+}
