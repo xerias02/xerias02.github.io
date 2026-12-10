@@ -13,7 +13,7 @@
   let selectedLocationStaffIds = [];
 
   let currentZoneFilter = "ALL";
-  let currentPeriodFilter = "all";
+  let currentPeriodFilter = "thisMonth";
   let currentAreaPage = 1;
   let reportStaffScope = { type: "all", ids: [], label: "ทุกคน / ทุกทีม" };
   let isMultiSelectMode = false;
@@ -468,8 +468,43 @@
     if (summary) summary.textContent = reportStaffScope.label;
   }
 
-  function getLocalDateKey(date) {
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  // รายงานใช้เขตเวลาไทยเสมอ เพื่อให้เปลี่ยนเดือนตรงกับเวลา 00:00 น. ประเทศไทย
+  const REPORT_TIME_ZONE = "Asia/Bangkok";
+  function getBangkokDateParts(date = new Date()) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: REPORT_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    }).formatToParts(date);
+    return Object.fromEntries(parts.filter((p) => p.type !== "literal").map((p) => [p.type, p.value]));
+  }
+  function getBangkokDateKey(date) {
+    const p = getBangkokDateParts(date);
+    return `${p.year}-${p.month}-${p.day}`;
+  }
+  function getBangkokMonthKey(date = new Date()) {
+    const p = getBangkokDateParts(date);
+    return `${p.year}-${p.month}`;
+  }
+  function getBangkokTimeKey(date) {
+    const p = getBangkokDateParts(date);
+    return `${p.hour}:${p.minute}`;
+  }
+  function addDaysToDateKey(dateKey, days) {
+    const [year, month, day] = dateKey.split("-").map(Number);
+    const d = new Date(Date.UTC(year, month - 1, day + days));
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  }
+  let reportMonthRolloverTimer = null;
+  function scheduleReportMonthRollover() {
+    if (reportMonthRolloverTimer) clearTimeout(reportMonthRolloverTimer);
+    const now = new Date();
+    const p = getBangkokDateParts(now);
+    const nextMonthStartUtc = Date.UTC(Number(p.year), Number(p.month), 1) - (7 * 60 * 60 * 1000);
+    const delay = Math.max(1000, nextMonthStartUtc - now.getTime() + 1500);
+    reportMonthRolloverTimer = setTimeout(() => {
+      if (currentPeriodFilter === "thisMonth") renderReportsView();
+      scheduleReportMonthRollover();
+    }, Math.min(delay, 2147480000));
   }
 
   function normalizeStaffName(value) {
@@ -493,18 +528,15 @@
     const dateTo = document.getElementById("repFilterDateTo").value;
     const timeFrom = document.getElementById("repFilterTimeFrom").value;
     const timeTo = document.getElementById("repFilterTimeTo").value;
-    const now = new Date();
-    const todayKey = getLocalDateKey(now);
-    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-    const yesterdayKey = getLocalDateKey(yesterday);
-    const sevenDaysAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
-    const sevenDaysAgoKey = getLocalDateKey(sevenDaysAgo);
-    const monthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const todayKey = getBangkokDateKey(new Date());
+    const yesterdayKey = addDaysToDateKey(todayKey, -1);
+    const sevenDaysAgoKey = addDaysToDateKey(todayKey, -6);
+    const monthPrefix = getBangkokMonthKey(new Date());
 
     return state.evaluations.filter((ev) => {
       const d = new Date(ev.timestamp);
       if (Number.isNaN(d.getTime())) return false;
-      const dateKey = getLocalDateKey(d);
+      const dateKey = getBangkokDateKey(d);
       const memberIds = getEvaluationMemberIds(ev);
       if (locId && String(ev.locationId) !== String(locId)) return false;
 
@@ -526,7 +558,7 @@
       if (currentPeriodFilter === "thisMonth" && !dateKey.startsWith(monthPrefix)) return false;
       if (currentPeriodFilter === "custom") {
         const monthKey = dateKey.slice(0, 7);
-        const hhmm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+        const hhmm = getBangkokTimeKey(d);
         if (exactDay && dateKey !== exactDay) return false;
         if (monthVal && monthKey !== monthVal) return false;
         if (dateFrom && dateKey < dateFrom) return false;
@@ -1625,6 +1657,10 @@
   // INIT & EVENT BINDINGS
   // ==========================================
   document.addEventListener("DOMContentLoaded", async () => {
+    scheduleReportMonthRollover();
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && currentPeriodFilter === "thisMonth") renderReportsView();
+    });
     AppStore.load();
 
     function refreshCurrentViewAfterCloudSync() {
@@ -1988,7 +2024,7 @@
       if (e.target.id === "reportStaffFilterModal") e.currentTarget.hidden = true;
     });
     document.getElementById("resetReportFiltersBtn").addEventListener("click", () => {
-      currentPeriodFilter = "all";
+      currentPeriodFilter = "thisMonth";
       reportStaffScope = { type: "all", ids: [], label: "ทุกคน / ทุกทีม" };
       document.getElementById("customDateRangeBox").hidden = true;
       ["repFilterLocation", "repFilterExactDay", "repFilterMonth", "repFilterDateFrom", "repFilterDateTo", "repFilterTimeFrom", "repFilterTimeTo", "reportStaffFilterSearch"].forEach((id) => {
