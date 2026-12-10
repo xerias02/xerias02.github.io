@@ -157,11 +157,12 @@
   function getTeamMembersForEval(ev) {
     if (Array.isArray(ev.teamSnapshot) && ev.teamSnapshot.length) {
       return ev.teamSnapshot.map((snap) => {
-        const live = AppStore.getStaffById(snap.id);
+        const snapId = snap.id || snap.staffId || snap.staff_id || snap.maidId || "";
+        const live = snapId ? AppStore.getStaffById(snapId) : null;
         return {
-          id: snap.id,
-          name: (live && live.name) || snap.name || "ไม่ระบุ",
-          photo: (live && live.photo) || snap.photo || "",
+          id: snapId || (live && live.id) || "",
+          name: (live && live.name) || snap.name || snap.staffName || snap.staff_name || snap.fullName || "ไม่ระบุ",
+          photo: (live && live.photo) || snap.photo || snap.avatar || "",
           note: (live && live.note) || snap.note || ""
         };
       });
@@ -471,8 +472,16 @@
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   }
 
+  function normalizeStaffName(value) {
+    return String(value || "").normalize("NFC").replace(/\s+/g, " ").trim().toLocaleLowerCase("th-TH");
+  }
+
   function getEvaluationMemberIds(ev) {
-    return getTeamMembersForEval(ev).map((m) => String(m.id)).filter(Boolean);
+    return getTeamMembersForEval(ev).map((m) => String(m.id || "")).filter(Boolean);
+  }
+
+  function getEvaluationMemberNames(ev) {
+    return getTeamMembersForEval(ev).map((m) => normalizeStaffName(m.name)).filter(Boolean);
   }
 
   function getFilteredEvaluations() {
@@ -503,8 +512,12 @@
         if (!memberIds.includes(String(reportStaffScope.ids[0]))) return false;
       } else if (reportStaffScope.type === "team") {
         const actual = [...memberIds].sort();
-        const wanted = [...reportStaffScope.ids].map(String).sort();
-        if (actual.length !== wanted.length || !wanted.every((id, i) => id === actual[i])) return false;
+        const wanted = [...(reportStaffScope.ids || [])].map(String).filter(Boolean).sort();
+        const idsMatch = wanted.length >= 2 && actual.length === wanted.length && wanted.every((id, i) => id === actual[i]);
+        const actualNames = getEvaluationMemberNames(ev).sort();
+        const wantedNames = [...(reportStaffScope.names || [])].map(normalizeStaffName).filter(Boolean).sort();
+        const namesMatch = wantedNames.length >= 2 && actualNames.length === wantedNames.length && wantedNames.every((name, i) => name === actualNames[i]);
+        if (!idsMatch && !namesMatch) return false;
       }
 
       if (currentPeriodFilter === "today" && dateKey !== todayKey) return false;
@@ -527,12 +540,31 @@
 
   function getDistinctEvaluationTeams() {
     const groups = new Map();
-    AppStore.getState().evaluations.forEach((ev) => {
-      const members = getTeamMembersForEval(ev);
-      const ids = [...new Set(members.map((m) => String(m.id)).filter(Boolean))].sort();
-      if (ids.length < 2) return;
-      const key = ids.join("|");
-      if (!groups.has(key)) groups.set(key, { ids, members });
+    const addTeam = (rawMembers) => {
+      const members = (rawMembers || []).map((m) => ({
+        id: String(m.id || m.staffId || m.staff_id || ""),
+        name: String(m.name || m.staffName || m.staff_name || "").trim(),
+        photo: m.photo || m.avatar || ""
+      })).filter((m) => m.name);
+      const unique = [];
+      const seen = new Set();
+      members.forEach((m) => {
+        const key = m.id ? `id:${m.id}` : `name:${normalizeStaffName(m.name)}`;
+        if (!seen.has(key)) { seen.add(key); unique.push(m); }
+      });
+      if (unique.length < 2) return;
+      const ids = unique.map((m) => m.id).filter(Boolean).sort();
+      const names = unique.map((m) => normalizeStaffName(m.name)).sort();
+      const key = ids.length === unique.length ? `ids:${ids.join("|")}` : `names:${names.join("|")}`;
+      if (!groups.has(key)) groups.set(key, { ids, names, members: unique });
+    };
+
+    const state = AppStore.getState();
+    // ใช้ทั้งทีมที่บันทึกในประวัติ และทีมที่ผูกกับพื้นที่ปัจจุบัน
+    (state.evaluations || []).forEach((ev) => addTeam(getTeamMembersForEval(ev)));
+    (state.locations || []).forEach((loc) => {
+      const info = AppStore.getLocationTeamInfo(loc.id);
+      addTeam(info && info.members ? info.members : []);
     });
     return [...groups.values()];
   }
@@ -550,7 +582,7 @@
       return;
     }
     const staff = AppStore.getState().staff || [];
-    const matches = staff.filter((m) => String(m.name || "").toLocaleLowerCase("th-TH").includes(query));
+    const matches = staff.filter((m) => normalizeStaffName(m.name).includes(normalizeStaffName(query)));
     const addOption = (label, ids, type, detail) => {
       const button = document.createElement("button");
       button.type = "button";
@@ -568,17 +600,24 @@
     if (mode === "person") {
       matches.forEach((m) => addOption(m.name, [String(m.id)], "person", "เลือกเพื่อดูรายงานของแม่บ้านคนนี้"));
     } else {
-      // ค้นหาจากสมาชิกในทีมที่บันทึกอยู่ในประวัติการประเมินโดยตรง
-      // ไม่ผูกกับรายชื่อปัจจุบันใน AppStore.staff เพราะประวัติเก่าอาจเก็บ teamSnapshot ไว้
-      // และ ID/รายชื่อใน staff ปัจจุบันอาจไม่ตรงกับ snapshot
+      const normalizedQuery = normalizeStaffName(query);
       const teams = getDistinctEvaluationTeams().filter((team) =>
-        team.members.some((member) =>
-          String(member.name || "").toLocaleLowerCase("th-TH").includes(query)
-        )
+        team.members.some((m) => normalizeStaffName(m.name).includes(normalizedQuery))
       );
       teams.forEach((team) => {
         const label = team.members.map((m) => m.name).join(" + ");
-        addOption(label, team.ids, "team", `ทีม ${team.members.length} คน`);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "report-staff-result";
+        const title = document.createElement("strong"); title.textContent = label;
+        const sub = document.createElement("span"); sub.textContent = `ทีม ${team.members.length} คน · เลือกเพื่อดูประวัติของทีมนี้`;
+        button.append(title, sub);
+        button.addEventListener("click", () => {
+          reportStaffScope = { type: "team", ids: team.ids, names: team.names, label: `ทีม: ${label}` };
+          document.getElementById("reportStaffFilterModal").hidden = true;
+          renderReportsView();
+        });
+        wrap.appendChild(button);
       });
     }
     if (!wrap.children.length) {
