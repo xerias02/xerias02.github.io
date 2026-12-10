@@ -568,9 +568,18 @@
     if (mode === "person") {
       matches.forEach((m) => addOption(m.name, [String(m.id)], "person", "เลือกเพื่อดูรายงานของแม่บ้านคนนี้"));
     } else {
-      const matchingIds = new Set(matches.map((m) => String(m.id)));
-      const teams = getDistinctEvaluationTeams().filter((team) => team.members.some((m) => matchingIds.has(String(m.id))));
-      teams.forEach((team) => addOption(team.members.map((m) => m.name).join(" + "), team.ids, "team", `ทีม ${team.members.length} คน`));
+      // ค้นหาจากสมาชิกในทีมที่บันทึกอยู่ในประวัติการประเมินโดยตรง
+      // ไม่ผูกกับรายชื่อปัจจุบันใน AppStore.staff เพราะประวัติเก่าอาจเก็บ teamSnapshot ไว้
+      // และ ID/รายชื่อใน staff ปัจจุบันอาจไม่ตรงกับ snapshot
+      const teams = getDistinctEvaluationTeams().filter((team) =>
+        team.members.some((member) =>
+          String(member.name || "").toLocaleLowerCase("th-TH").includes(query)
+        )
+      );
+      teams.forEach((team) => {
+        const label = team.members.map((m) => m.name).join(" + ");
+        addOption(label, team.ids, "team", `ทีม ${team.members.length} คน`);
+      });
     }
     if (!wrap.children.length) {
       const empty = document.createElement("p"); empty.className = "filter-summary-caption";
