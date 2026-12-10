@@ -292,15 +292,11 @@
         <div class="chart-card-head">
           <div>
             <h3><i class="fa-solid fa-chart-column text-danger"></i> กราฟเปรียบเทียบคะแนนเฉลี่ยแต่ละพื้นที่</h3>
-            <p class="chart-helper-desc">แสดงคะแนนเฉลี่ยเต็ม 4.00 เรียงจากคะแนนต่ำไปสูง พร้อมใช้สีแยกระดับคะแนน</p>
+            <p class="chart-helper-desc">แสดงคะแนนเฉลี่ยและจำนวนครั้งที่ประเมินของแต่ละพื้นที่ เรียงจากคะแนนต่ำไปสูง พร้อมแถบสีแยกระดับคะแนน</p>
           </div>
           <span id="lowChartBarCountBadge" class="chart-count-pill">0 จุด</span>
         </div>
-        <div class="chart-scroll-wrapper">
-          <div id="areaComparisonInner" class="chart-scroll-inner">
-            <canvas id="areaComparisonChart"></canvas>
-          </div>
-        </div>
+        <div id="areaComparisonList" class="area-score-list" aria-live="polite"></div>
         <div id="lowAreasLegendTags" class="low-areas-tags-grid"></div>
       </div>
 
