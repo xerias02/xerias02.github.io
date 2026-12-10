@@ -244,21 +244,15 @@
             <label for="repFilterLocation">จุด / พื้นที่</label>
             <select id="repFilterLocation" class="input-select"><option value="">ทุกพื้นที่</option></select>
           </div>
-          <div class="field-group">
-            <label for="repFilterStaff">แม่บ้านในทีม</label>
-            <select id="repFilterStaff" class="input-select"><option value="">ทุกคน / ทุกทีม</option></select>
+          <div class="field-group report-staff-filter-field">
+            <label>ผู้รับผิดชอบ</label>
+            <button type="button" id="openReportStaffFilterBtn" class="input-select report-staff-filter-trigger">
+              <i class="fa-solid fa-users"></i><span id="reportStaffFilterSummary">ทุกคน / ทุกทีม</span><i class="fa-solid fa-chevron-down"></i>
+            </button>
           </div>
         </div>
 
-        <div class="history-search-row">
-          <div class="search-input-icon">
-            <i class="fa-solid fa-magnifying-glass"></i>
-            <input type="text" id="repKeywordSearch" class="input-text" placeholder="ค้นหาชื่อแม่บ้านในทีม, หมายเหตุ, ชื่อจุด, รหัส EV-...">
-          </div>
-          <button type="button" id="applyReportSearchBtn" class="btn-primary-sm">
-            <i class="fa-solid fa-search"></i> ค้นหา
-          </button>
-        </div>
+
       </div>
 
       <div class="kpi-grid-4">
@@ -291,7 +285,7 @@
       <div class="chart-card">
         <div class="chart-card-head">
           <div>
-            <h3><i class="fa-solid fa-chart-column text-danger"></i> กราฟเปรียบเทียบคะแนนเฉลี่ยแต่ละพื้นที่</h3>
+            <h3><i class="fa-solid fa-chart-column text-danger"></i> สรุปคะแนนเฉลี่ยและผลการประเมินแต่ละพื้นที่</h3>
             <p class="chart-helper-desc">แสดงคะแนนเฉลี่ยและจำนวนครั้งที่ประเมินของแต่ละพื้นที่ เรียงจากคะแนนต่ำไปสูง พร้อมแถบสีแยกระดับคะแนน</p>
           </div>
           <span id="lowChartBarCountBadge" class="chart-count-pill">0 จุด</span>
@@ -353,6 +347,32 @@
       </div>
     </section>
 
+    <div id="reportStaffFilterModal" class="modal-backdrop" hidden>
+      <div class="modal-sheet report-staff-filter-modal" role="dialog" aria-modal="true" aria-labelledby="reportStaffFilterTitle">
+        <div class="modal-sheet-header">
+          <h3 id="reportStaffFilterTitle">กรองตามแม่บ้าน</h3>
+          <button type="button" class="modal-close-btn" data-close-modal="reportStaffFilterModal" aria-label="ปิด"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="modal-body">
+          <div class="field-group">
+            <label for="reportStaffFilterMode">รูปแบบการค้นหา</label>
+            <select id="reportStaffFilterMode" class="input-select">
+              <option value="person">บุคคลเดียว</option>
+              <option value="team">ทีม</option>
+            </select>
+          </div>
+          <div class="field-group" style="margin-top:12px;">
+            <label for="reportStaffFilterSearch">ค้นหาชื่อแม่บ้าน</label>
+            <input type="search" id="reportStaffFilterSearch" class="input-text" placeholder="พิมพ์ชื่อบางส่วนเพื่อค้นหา..." autocomplete="off">
+          </div>
+          <div id="reportStaffFilterResults" class="report-staff-filter-results" aria-live="polite">
+            <p class="filter-summary-caption">พิมพ์ชื่อแม่บ้านเพื่อแสดงรายการที่ตรงกัน</p>
+          </div>
+          <button type="button" id="clearReportStaffFilterBtn" class="btn-secondary btn-full" style="margin-top:12px;">แสดงทุกคน / ทุกทีม</button>
+        </div>
+      </div>
+    </div>
+
     <!-- VIEW 6: หน้า จัดการระบบ -->
     <section id="manageView" class="view" hidden>
       <div class="admin-segmented-tabs" role="tablist">
@@ -376,9 +396,6 @@
           <div style="display:flex; gap:8px;">
             <button type="button" id="openNewLocationModalBtn" class="btn-primary" style="flex:1;">
               <i class="fa-solid fa-plus"></i> เพิ่มจุดสแกนใหม่
-            </button>
-            <button type="button" id="resetSeedDataBtn" class="btn-secondary" title="คืนค่าข้อมูลตั้งต้น">
-              <i class="fa-solid fa-rotate-left"></i> คืนค่าจำลอง
             </button>
           </div>
         </div>
