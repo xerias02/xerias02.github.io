@@ -1931,3 +1931,129 @@ body.qr-guest-mode #bottomNavBar.hidden {
     font-size: 12px;
   }
 }
+
+
+/* Area comparison: readable score cards, optimized for touch screens */
+.area-score-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  width: 100%;
+}
+
+.area-score-item {
+  min-width: 0;
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.area-score-name {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.area-score-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 12px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.area-score-average strong {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.area-score-danger .area-score-average strong { color: #dc2626; }
+.area-score-warning .area-score-average strong { color: #d97706; }
+.area-score-success .area-score-average strong { color: #059669; }
+
+.area-score-count {
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+
+.area-score-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 9px;
+}
+
+.area-score-track {
+  flex: 1;
+  min-width: 0;
+  height: 11px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e8edf5;
+}
+
+.area-score-fill {
+  height: 100%;
+  border-radius: inherit;
+  transition: width 180ms ease;
+}
+
+.area-score-danger .area-score-fill { background: #ef4444; }
+.area-score-warning .area-score-fill { background: #f59e0b; }
+.area-score-success .area-score-fill { background: #10b981; }
+
+.area-score-pill {
+  flex: 0 0 auto;
+  min-width: 48px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.area-score-danger .area-score-pill { color: #b91c1c; background: #fee2e2; }
+.area-score-warning .area-score-pill { color: #b45309; background: #fef3c7; }
+.area-score-success .area-score-pill { color: #047857; background: #d1fae5; }
+
+.area-score-empty {
+  margin: 0;
+  padding: 22px 12px;
+  color: var(--muted);
+  text-align: center;
+  font-size: 13px;
+}
+
+@media (max-width: 480px) {
+  .area-score-item {
+    padding: 12px;
+    border-radius: 12px;
+  }
+
+  .area-score-name {
+    font-size: 13.5px;
+  }
+
+  .area-score-meta {
+    font-size: 12px;
+    gap: 4px 9px;
+  }
+
+  .area-score-average strong {
+    font-size: 13.5px;
+  }
+
+  .area-score-progress-row {
+    gap: 8px;
+  }
+}
