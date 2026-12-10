@@ -601,50 +601,78 @@
 
   const tagsEl = document.getElementById("lowAreasLegendTags");
   if (tagsEl) tagsEl.innerHTML = "";
-  const ctxArea = document.getElementById("areaComparisonChart").getContext("2d");
-  if (areaChartInstance) areaChartInstance.destroy();
   const chartSource = [...locStats].sort((a, b) => a.avg - b.avg);
-  const chartInner = document.getElementById("areaComparisonInner");
-  // กราฟแท่งแนวนอนช่วยให้อ่านชื่อพื้นที่ได้ครบ ไม่ต้องเอียงตัวอักษรบนจอมือถือ
-  if (chartInner) chartInner.style.height = `${Math.max(250, chartSource.length * 48)}px`;
+  const chartList = document.getElementById("areaComparisonList");
+  const chartCountBadge = document.getElementById("lowChartBarCountBadge");
 
-  areaChartInstance = new Chart(ctxArea, {
-    type: "bar",
-    data: {
-      labels: chartSource.map((i) => `${i.loc.name} (${i.count} ครั้ง)`),
-      datasets: [
-        {
-          label: "คะแนนเฉลี่ยพื้นที่ (เต็ม 4.00)",
-          data: chartSource.map((i) => Number(i.avg.toFixed(2))),
-          backgroundColor: chartSource.map((i) => (i.avg < 2 ? "#ef4444" : i.avg < 3.5 ? "#f59e0b" : "#10b981")),
-          borderRadius: 8,
-          maxBarThickness: 38
-        }
-      ]
-    },
-    options: {
-      indexAxis: "y",
-      responsive: true,
-      maintainAspectRatio: false,
-      interaction: { mode: "nearest", intersect: true },
-      scales: {
-        x: { min: 0, max: 4, ticks: { stepSize: 1 }, title: { display: true, text: "คะแนนเฉลี่ย (เต็ม 4.00)" } },
-        y: { ticks: { autoSkip: false, font: { size: 11 } } }
-      },
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          callbacks: {
-            label: (ctx) => {
-              const item = chartSource[ctx.dataIndex];
-              const count = item ? item.count : 0;
-              return `เฉลี่ย ${Number(ctx.parsed.x).toFixed(2)} / 4.00 (${count} ครั้ง)`;
-            }
-          }
-        }
-      }
+  // แสดงจำนวนพื้นที่ไม่ซ้ำทั้งหมด โดยไม่ผูกกับจำนวนรายการที่ต้องปรับปรุง
+  if (chartCountBadge) chartCountBadge.textContent = `${chartSource.length} พื้นที่`;
+
+  // ใช้รายการคะแนนแทน Canvas Chart เพื่อให้ชื่อพื้นที่ยาวแสดงได้ครบ
+  // และไม่เกิด Tooltip มาขวางการปัดหน้าจอบนอุปกรณ์สัมผัส
+  if (chartList) {
+    chartList.replaceChildren();
+
+    if (!chartSource.length) {
+      const empty = document.createElement("p");
+      empty.className = "area-score-empty";
+      empty.textContent = "ยังไม่มีข้อมูลการประเมิน";
+      chartList.appendChild(empty);
+    } else {
+      chartSource.forEach((item) => {
+        const score = Number(item.avg) || 0;
+        const scorePercent = Math.max(0, Math.min(100, (score / 4) * 100));
+        const level = score < 1.5 ? "danger" : score < 2.5 ? "warning" : "success";
+        const card = document.createElement("article");
+        card.className = `area-score-item area-score-${level}`;
+
+        const name = document.createElement("h4");
+        name.className = "area-score-name";
+        name.textContent = item.loc && item.loc.name ? item.loc.name : "พื้นที่ไม่ระบุ";
+
+        const meta = document.createElement("div");
+        meta.className = "area-score-meta";
+
+        const average = document.createElement("span");
+        average.className = "area-score-average";
+        average.append("คะแนนเฉลี่ย ");
+        const averageValue = document.createElement("strong");
+        averageValue.textContent = score.toFixed(2);
+        average.appendChild(averageValue);
+        average.append(" / 4.00");
+
+        const count = document.createElement("span");
+        count.className = "area-score-count";
+        count.textContent = `ประเมิน ${item.count} ครั้ง`;
+
+        meta.append(average, count);
+
+        const progressRow = document.createElement("div");
+        progressRow.className = "area-score-progress-row";
+
+        const track = document.createElement("div");
+        track.className = "area-score-track";
+        track.setAttribute("role", "progressbar");
+        track.setAttribute("aria-label", `คะแนนเฉลี่ย ${name.textContent}`);
+        track.setAttribute("aria-valuemin", "0");
+        track.setAttribute("aria-valuemax", "4");
+        track.setAttribute("aria-valuenow", score.toFixed(2));
+
+        const fill = document.createElement("div");
+        fill.className = "area-score-fill";
+        fill.style.width = `${scorePercent}%`;
+        track.appendChild(fill);
+
+        const scorePill = document.createElement("strong");
+        scorePill.className = "area-score-pill";
+        scorePill.textContent = score.toFixed(2);
+
+        progressRow.append(track, scorePill);
+        card.append(name, meta, progressRow);
+        chartList.appendChild(card);
+      });
     }
-  });
+  }
 
 
     const sortedAsc = [...locStats].sort((a, b) => a.avg - b.avg);
