@@ -132,6 +132,15 @@ window.CloudSync = {
     return { ok: !error, error };
   },
 
+  async deleteEvaluations(ids) {
+    if (!sbClient || !Array.isArray(ids) || !ids.length) return { ok: false };
+    const { error } = await sbClient
+      .from("evaluations")
+      .delete()
+      .in("id", ids);
+    return { ok: !error, error };
+  },
+
   subscribeChanges(onChange) {
     if (!sbClient) return;
     sbClient

@@ -586,9 +586,9 @@
     const locStats = Array.from(byLoc.entries()).map(([locationId, evaluations]) => {
       const loc = locationsById.get(locationId) || {
         id: locationId,
-        name: evaluations.find((ev) => ev.locationName || ev.location_name)?.locationName
-          || evaluations.find((ev) => ev.location_name)?.location_name
-          || locationId,
+        name: evaluations.find((ev) => ev.locationName && !/^loc-\d+$/.test(String(ev.locationName)))?.locationName
+          || evaluations.find((ev) => ev.location_name && !/^loc-\d+$/.test(String(ev.location_name)))?.location_name
+          || "พื้นที่ไม่ระบุ",
         zone: evaluations.find((ev) => ev.zone)?.zone || ""
       };
       const scores = evaluations.map((ev) => Number(ev.avgScore) || 0);
@@ -2048,34 +2048,30 @@
     delBtn.style.cssText = "background:#dc2626;color:#ffffff;border:none;border-radius:8px;padding:6px 12px;font-size:12.5px;font-weight:600;cursor:pointer;";
 
     const executeDeleteEvaluations = async (idsToDelete) => {
-      const idSet = new Set(idsToDelete);
-      const state = AppStore.getState();
-      state.evaluations = (state.evaluations || []).filter((ev) => !idSet.has(ev.id));
-      if (typeof AppStore.saveState === "function") {
-        AppStore.saveState(state);
-      }
-
-      if (window.SupabaseSync && typeof window.SupabaseSync.deleteEvaluations === "function") {
-        try {
-          await window.SupabaseSync.deleteEvaluations(idsToDelete);
-        } catch (err) {
-          console.error("Supabase deleteEvaluations error:", err);
-        }
-      } else if (window.SupabaseSync && typeof window.SupabaseSync.deleteEvaluation === "function") {
-        for (const id of idsToDelete) {
-          try {
-            await window.SupabaseSync.deleteEvaluation(id);
-          } catch (err) {
-            console.error("Supabase deleteEvaluation error:", err);
+      let deleteResult = { ok: false };
+      try {
+        if (typeof AppStore.deleteEvaluations === "function") {
+          deleteResult = await AppStore.deleteEvaluations(idsToDelete);
+        } else {
+          const state = AppStore.getState();
+          const idSet = new Set(idsToDelete);
+          state.evaluations = (state.evaluations || []).filter((ev) => !idSet.has(ev.id));
+          await AppStore.save();
+          if (window.CloudSync && typeof window.CloudSync.deleteEvaluations === "function") {
+            deleteResult = await window.CloudSync.deleteEvaluations(idsToDelete);
           }
         }
+      } catch (err) {
+        console.error("Cloud evaluation deletion error:", err);
       }
 
       selectedEvalIds.clear();
       isMultiSelectMode = false;
       updateMultiSelectUI();
       if (typeof renderReportsView === "function") renderReportsView();
-      showToast(`ลบประวัติการประเมิน ${idsToDelete.length} รายการเรียบร้อยแล้ว`);
+      showToast(deleteResult.ok
+        ? `ลบประวัติการประเมิน ${idsToDelete.length} รายการเรียบร้อยแล้ว`
+        : "ลบในเครื่องแล้ว แต่ซิงค์กับ Cloud ไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อ");
     };
 
     delBtn.addEventListener("click", () => {

@@ -44,6 +44,7 @@
     if (!Array.isArray(db.buildings)) db.buildings = [...(window.SEED_DATA.buildings || [])];
     if (!Array.isArray(db.zones)) db.zones = [...(window.SEED_DATA.zones || [])];
     if (!db.attendance || typeof db.attendance !== "object") db.attendance = {};
+    if (!Array.isArray(db.deletedEvaluationIds)) db.deletedEvaluationIds = [];
 
     (db.staff || []).forEach((staff) => {
       if (staff.phone === undefined) staff.phone = "";
@@ -65,14 +66,15 @@
   let isApplyingRemoteState = false;
 
   function pushSystemStateToCloud() {
-    if (isApplyingRemoteState || !db) return;
+    if (isApplyingRemoteState || !db) return Promise.resolve({ ok: true });
     if (window.CloudSync && typeof window.CloudSync.saveSystemState === "function") {
       const cleanState = JSON.parse(JSON.stringify(db));
       cleanState.evaluations = (cleanState.evaluations || []).filter(
         (ev) => ev && ev.id !== "SYSTEM_STATE_SYNC"
       );
-      window.CloudSync.saveSystemState(cleanState);
+      return window.CloudSync.saveSystemState(cleanState);
     }
+    return Promise.resolve({ ok: false });
   }
 
   function save() {
@@ -100,7 +102,29 @@
         }
       }
     }
-    pushSystemStateToCloud();
+    return pushSystemStateToCloud();
+  }
+
+  async function deleteEvaluations(ids) {
+    const state = getState();
+    const uniqueIds = [...new Set((ids || []).filter(Boolean))];
+    if (!Array.isArray(state.deletedEvaluationIds)) state.deletedEvaluationIds = [];
+    state.deletedEvaluationIds = [...new Set([...state.deletedEvaluationIds, ...uniqueIds])];
+    const idSet = new Set(uniqueIds);
+    state.evaluations = (state.evaluations || []).filter((ev) => !idSet.has(ev.id));
+
+    // Persist tombstones and the updated shared state before deleting cloud rows.
+    const stateResult = await save();
+    let deleteResult = { ok: true };
+    if (window.CloudSync && typeof window.CloudSync.deleteEvaluations === "function") {
+      deleteResult = await window.CloudSync.deleteEvaluations(uniqueIds);
+    } else if (window.CloudSync && typeof window.CloudSync.deleteEvaluation === "function") {
+      for (const id of uniqueIds) {
+        deleteResult = await window.CloudSync.deleteEvaluation(id);
+        if (!deleteResult.ok) break;
+      }
+    }
+    return { ok: Boolean(stateResult && stateResult.ok !== false) && Boolean(deleteResult && deleteResult.ok !== false), stateResult, deleteResult };
   }
 
   function resetToSeed() {
@@ -406,7 +430,10 @@
           buildings: Array.isArray(rs.buildings) ? rs.buildings : current.buildings,
           zones: Array.isArray(rs.zones) ? rs.zones : current.zones,
           attendance: rs.attendance && typeof rs.attendance === "object" ? rs.attendance : current.attendance,
-          evaluations: Array.isArray(rs.evaluations) ? rs.evaluations : current.evaluations
+          evaluations: Array.isArray(rs.evaluations) ? rs.evaluations : current.evaluations,
+          deletedEvaluationIds: Array.isArray(rs.deletedEvaluationIds)
+            ? [...new Set([...(current.deletedEvaluationIds || []), ...rs.deletedEvaluationIds])]
+            : (current.deletedEvaluationIds || [])
         };
 
         (db.locations || []).forEach((loc) => {
@@ -417,14 +444,16 @@
       }
 
       if (Array.isArray(remoteEvals)) {
+        const deletedIds = new Set(db.deletedEvaluationIds || []);
         const mergedMap = new Map();
         remoteEvals.forEach((item) => {
-          if (item && item.id && item.id !== "SYSTEM_STATE_SYNC") {
+          if (item && item.id && item.id !== "SYSTEM_STATE_SYNC" && !deletedIds.has(item.id)) {
             mergedMap.set(item.id, item);
           }
         });
         (db.evaluations || []).forEach((localItem) => {
-          if (localItem && localItem.id && localItem.id !== "SYSTEM_STATE_SYNC" && !mergedMap.has(localItem.id)) {
+          if (localItem && localItem.id && localItem.id !== "SYSTEM_STATE_SYNC" &&
+              !deletedIds.has(localItem.id) && !mergedMap.has(localItem.id)) {
             mergedMap.set(localItem.id, localItem);
           }
         });
@@ -432,6 +461,18 @@
           (a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0)
         );
       }
+
+      // Resolve historical location IDs against the shared location directory.
+      const locationsById = new Map((db.locations || []).map((loc) => [String(loc.id), loc]));
+      (db.evaluations || []).forEach((ev) => {
+        const locationId = String(ev.locationId || ev.location_id || "");
+        const location = locationsById.get(locationId);
+        if (location && location.name) {
+          ev.locationName = location.name;
+        } else if (!ev.locationName || ev.locationName === locationId || /^loc-\d+$/.test(String(ev.locationName))) {
+          ev.locationName = "พื้นที่ไม่ระบุ";
+        }
+      });
 
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
@@ -466,6 +507,7 @@
     saveForm,
     deleteForm,
     addEvaluation,
+    deleteEvaluations,
     markEvaluationResolved
   };
 })();
