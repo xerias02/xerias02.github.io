@@ -42,13 +42,17 @@ window.CloudSync = {
   },
 
   async loadEvaluations() {
-    if (!sbClient) return [];
+    if (!sbClient) return null;
     const { data, error } = await sbClient
       .from("evaluations")
       .select("*")
       .order("created_at", { ascending: false });
 
-    if (error || !Array.isArray(data)) return [];
+    // null distinguishes a failed request from a successful query with zero rows.
+    if (error || !Array.isArray(data)) {
+      console.error("Supabase loadEvaluations failed:", error);
+      return null;
+    }
 
     return data
       .map((row) => {
@@ -82,6 +86,11 @@ window.CloudSync = {
   async saveSystemState(stateObj) {
     if (!sbClient || !stateObj) return { ok: false };
     const nowIso = new Date().toISOString();
+    // Do not duplicate evaluations inside the system-state row. They live only
+    // in their own table rows; a stale snapshot must never restore deleted history.
+    const safeState = JSON.parse(JSON.stringify(stateObj));
+    delete safeState.evaluations;
+
     const row = {
       id: "SYSTEM_STATE_SYNC",
       location_id: "SYSTEM",
@@ -95,7 +104,7 @@ window.CloudSync = {
         id: "SYSTEM_STATE_SYNC",
         isSystemState: true,
         timestamp: nowIso,
-        state: stateObj
+        state: safeState
       },
       evaluated_at: nowIso,
       created_at: nowIso
@@ -124,21 +133,48 @@ window.CloudSync = {
   },
 
   async deleteEvaluation(id) {
-    if (!sbClient || !id) return { ok: false };
-    const { error } = await sbClient
-      .from("evaluations")
-      .delete()
-      .eq("id", id);
-    return { ok: !error, error };
+    if (!sbClient || !id) return { ok: false, error: new Error("Supabase client หรือ ID ไม่ถูกต้อง") };
+    return this.deleteEvaluations([id]);
   },
 
   async deleteEvaluations(ids) {
-    if (!sbClient || !Array.isArray(ids) || !ids.length) return { ok: false };
-    const { error } = await sbClient
+    const uniqueIds = [...new Set((ids || []).filter(Boolean).map(String))];
+    if (!sbClient || !uniqueIds.length) {
+      return { ok: false, error: new Error("Supabase client หรือรายการ ID ไม่ถูกต้อง") };
+    }
+
+    // Request the deleted rows back so success means rows were actually removed,
+    // not merely that PostgREST returned no SQL error under an RLS policy.
+    const { data, error } = await sbClient
       .from("evaluations")
       .delete()
-      .in("id", ids);
-    return { ok: !error, error };
+      .in("id", uniqueIds)
+      .select("id");
+
+    if (error) {
+      console.error("Supabase deleteEvaluations failed:", error);
+      return { ok: false, error, deletedIds: [] };
+    }
+
+    const deletedIds = Array.isArray(data) ? data.map((row) => String(row.id)) : [];
+    const remainingIds = uniqueIds.filter((id) => !deletedIds.includes(id));
+    // An ID may already have been deleted earlier. Verify any non-returned IDs
+    // with a follow-up read before treating the operation as successful.
+    if (remainingIds.length) {
+      const { data: remainingRows, error: verifyError } = await sbClient
+        .from("evaluations")
+        .select("id")
+        .in("id", remainingIds);
+      if (verifyError) {
+        return { ok: false, error: verifyError, deletedIds, remainingIds };
+      }
+      const stillPresent = (remainingRows || []).map((row) => String(row.id));
+      if (stillPresent.length) {
+        return { ok: false, error: new Error("Supabase ยังมีประวัติบางรายการที่ไม่ได้ถูกลบ"), deletedIds, remainingIds: stillPresent };
+      }
+    }
+
+    return { ok: true, deletedIds, error: null };
   },
 
   subscribeChanges(onChange) {

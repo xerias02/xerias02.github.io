@@ -107,24 +107,46 @@
 
   async function deleteEvaluations(ids) {
     const state = getState();
-    const uniqueIds = [...new Set((ids || []).filter(Boolean))];
-    if (!Array.isArray(state.deletedEvaluationIds)) state.deletedEvaluationIds = [];
-    state.deletedEvaluationIds = [...new Set([...state.deletedEvaluationIds, ...uniqueIds])];
-    const idSet = new Set(uniqueIds);
-    state.evaluations = (state.evaluations || []).filter((ev) => !idSet.has(ev.id));
+    const uniqueIds = [...new Set((ids || []).filter(Boolean).map(String))];
+    if (!uniqueIds.length) return { ok: false, error: new Error("ไม่มีรายการที่เลือก") };
 
-    // Persist tombstones and the updated shared state before deleting cloud rows.
-    const stateResult = await save();
-    let deleteResult = { ok: true };
+    if (!Array.isArray(state.deletedEvaluationIds)) state.deletedEvaluationIds = [];
+    state.deletedEvaluationIds = [...new Set([...state.deletedEvaluationIds.map(String), ...uniqueIds])];
+    const idSet = new Set(uniqueIds);
+    state.evaluations = (state.evaluations || []).filter((ev) => !idSet.has(String(ev.id)));
+
+    // Keep a local tombstone immediately, then persist it to the shared state before
+    // removing the authoritative evaluation rows from Supabase.
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (storageError) {
+      console.warn("Could not persist local deletion marker:", storageError);
+    }
+
+    let stateResult = { ok: false, error: new Error("ไม่พบระบบ Cloud Sync") };
+    let deleteResult = { ok: false, error: new Error("ไม่พบระบบ Cloud Sync") };
+    if (window.CloudSync && typeof window.CloudSync.saveSystemState === "function") {
+      stateResult = await window.CloudSync.saveSystemState(state);
+    }
     if (window.CloudSync && typeof window.CloudSync.deleteEvaluations === "function") {
       deleteResult = await window.CloudSync.deleteEvaluations(uniqueIds);
     } else if (window.CloudSync && typeof window.CloudSync.deleteEvaluation === "function") {
+      deleteResult = { ok: true };
       for (const id of uniqueIds) {
-        deleteResult = await window.CloudSync.deleteEvaluation(id);
-        if (!deleteResult.ok) break;
+        const result = await window.CloudSync.deleteEvaluation(id);
+        if (!result || result.ok !== true) {
+          deleteResult = result || { ok: false };
+          break;
+        }
       }
     }
-    return { ok: Boolean(stateResult && stateResult.ok !== false) && Boolean(deleteResult && deleteResult.ok !== false), stateResult, deleteResult };
+
+    // Never report success unless the remote delete has been confirmed.
+    return {
+      ok: Boolean(deleteResult && deleteResult.ok === true),
+      stateResult,
+      deleteResult
+    };
   }
 
   function resetToSeed() {
@@ -430,7 +452,9 @@
           buildings: Array.isArray(rs.buildings) ? rs.buildings : current.buildings,
           zones: Array.isArray(rs.zones) ? rs.zones : current.zones,
           attendance: rs.attendance && typeof rs.attendance === "object" ? rs.attendance : current.attendance,
-          evaluations: Array.isArray(rs.evaluations) ? rs.evaluations : current.evaluations,
+          // Evaluation rows are authoritative in public.evaluations. Ignore the
+          // legacy copy embedded in SYSTEM_STATE_SYNC to prevent deleted rows returning.
+          evaluations: current.evaluations,
           deletedEvaluationIds: Array.isArray(rs.deletedEvaluationIds)
             ? [...new Set([...(current.deletedEvaluationIds || []), ...rs.deletedEvaluationIds])]
             : (current.deletedEvaluationIds || [])
@@ -443,23 +467,14 @@
         });
       }
 
+      // A successful cloud read is the single source of truth for evaluations.
+      // Do not merge cached/local rows back in: that resurrects records deleted on
+      // another device. null means the cloud read failed; [] means it is truly empty.
       if (Array.isArray(remoteEvals)) {
-        const deletedIds = new Set(db.deletedEvaluationIds || []);
-        const mergedMap = new Map();
-        remoteEvals.forEach((item) => {
-          if (item && item.id && item.id !== "SYSTEM_STATE_SYNC" && !deletedIds.has(item.id)) {
-            mergedMap.set(item.id, item);
-          }
-        });
-        (db.evaluations || []).forEach((localItem) => {
-          if (localItem && localItem.id && localItem.id !== "SYSTEM_STATE_SYNC" &&
-              !deletedIds.has(localItem.id) && !mergedMap.has(localItem.id)) {
-            mergedMap.set(localItem.id, localItem);
-          }
-        });
-        db.evaluations = Array.from(mergedMap.values()).sort(
-          (a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0)
-        );
+        const deletedIds = new Set((db.deletedEvaluationIds || []).map(String));
+        db.evaluations = remoteEvals
+          .filter((item) => item && item.id && item.id !== "SYSTEM_STATE_SYNC" && !deletedIds.has(String(item.id)))
+          .sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
       }
 
       // Resolve historical location IDs against the shared location directory.
