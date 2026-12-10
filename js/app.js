@@ -13,7 +13,9 @@
   let selectedLocationStaffIds = [];
 
   let currentZoneFilter = "ALL";
-  let currentPeriodFilter = "thisMonth";
+  let currentPeriodFilter = "all";
+  let currentAreaPage = 1;
+  let reportStaffScope = { type: "all", ids: [], label: "ทุกคน / ทุกทีม" };
   let isMultiSelectMode = false;
   let selectedEvalIds = new Set();
 
@@ -428,122 +430,166 @@
     return AppStore.getState().evaluations.filter((ev) => !ev.resolved);
   }
 
-  function updateNeedsFixBanner() {
-    const unresolved = getUnresolvedEvaluations();
-    const count = unresolved.length;
+  function updateNeedsFixBanner(sourceList) {
+    const source = Array.isArray(sourceList) ? sourceList : AppStore.getState().evaluations;
+    const unresolved = source.filter((ev) => !ev.resolved);
+    const count = new Set(unresolved.map((ev) => String(ev.locationId || ev.location_id || ev.locationName || ev.location_name || ev.id))).size;
     const banner = document.getElementById("needsFixAlertBanner");
     const badge = document.getElementById("needsFixCountBadge");
     const title = document.getElementById("needsFixTitle");
     const sub = document.getElementById("needsFixSub");
     const navDot = document.getElementById("navReportAlertDot");
-
+    if (!banner || !badge || !title || !sub || !navDot) return;
     badge.textContent = count;
     if (count > 0) {
       banner.classList.remove("all-clear");
-      title.textContent = `มีพื้นที่ต้องการปรับปรุงด่วน ${count} รายการ`;
-      sub.textContent = "กดปุ่มตรวจสอบเพื่อดูรายละเอียดและยืนยันการแก้ไขเรียบร้อย";
-      navDot.textContent = count;
-      navDot.hidden = false;
+      title.textContent = `มีรายการประเมินที่ต้องตรวจสอบ ${count} รายการ`;
+      sub.textContent = "จำนวนนี้คำนวณจากตัวกรองรายงานที่เลือกอยู่";
     } else {
       banner.classList.add("all-clear");
-      title.textContent = "ไม่พบจุดค้างแก้ไข · ทุกพื้นที่ผ่านเกณฑ์เรียบร้อย";
-      sub.textContent = "ไม่มีรายการแจ้งเตือนเร่งด่วนค้างในระบบ";
-      navDot.hidden = true;
+      title.textContent = "ไม่พบรายการค้างแก้ไขตามตัวกรองนี้";
+      sub.textContent = "ลองเปลี่ยนช่วงเวลาหรือล้างตัวกรองเพื่อดูภาพรวมทั้งหมด";
     }
+    // จุดแจ้งเตือนบนเมนูยังคงเป็นยอดรวมทั้งระบบ ไม่ผูกกับตัวกรองรายงาน
+    const globalCount = AppStore.getState().evaluations.filter((ev) => !ev.resolved).length;
+    navDot.textContent = globalCount;
+    navDot.hidden = globalCount === 0;
   }
 
   function populateReportFilterDropdowns() {
     const state = AppStore.getState();
     const locSel = document.getElementById("repFilterLocation");
-    const stfSel = document.getElementById("repFilterStaff");
     const curLoc = locSel.value;
-    const curStf = stfSel.value;
-
-    locSel.innerHTML =
-      `<option value="">ทุกพื้นที่</option>` +
-      state.locations.map((l) => `<option value="${l.id}">${l.code} · ${l.name}</option>`).join("");
-    stfSel.innerHTML =
-      `<option value="">ทุกคน / ทุกทีม</option>` +
-      state.staff.map((s) => `<option value="${s.id}">${s.name}</option>`).join("");
-
+    locSel.innerHTML = `<option value="">ทุกพื้นที่</option>` +
+      state.locations.map((l) => `<option value="${l.id}">${l.code || ""} · ${l.name}</option>`).join("");
     locSel.value = curLoc;
-    stfSel.value = curStf;
+    const summary = document.getElementById("reportStaffFilterSummary");
+    if (summary) summary.textContent = reportStaffScope.label;
+  }
+
+  function getLocalDateKey(date) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  }
+
+  function getEvaluationMemberIds(ev) {
+    return getTeamMembersForEval(ev).map((m) => String(m.id)).filter(Boolean);
   }
 
   function getFilteredEvaluations() {
     const state = AppStore.getState();
     const locId = document.getElementById("repFilterLocation").value;
-    const staffId = document.getElementById("repFilterStaff").value;
-    const keyword = (document.getElementById("repKeywordSearch").value || "").trim().toLowerCase();
-
     const exactDay = document.getElementById("repFilterExactDay").value;
     const monthVal = document.getElementById("repFilterMonth").value;
     const dateFrom = document.getElementById("repFilterDateFrom").value;
     const dateTo = document.getElementById("repFilterDateTo").value;
     const timeFrom = document.getElementById("repFilterTimeFrom").value;
     const timeTo = document.getElementById("repFilterTimeTo").value;
-
     const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const startOfYesterday = new Date(startOfToday.getTime() - 86400000);
-    const sevenDaysAgo = new Date(startOfToday.getTime() - 6 * 86400000);
+    const todayKey = getLocalDateKey(now);
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const yesterdayKey = getLocalDateKey(yesterday);
+    const sevenDaysAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+    const sevenDaysAgoKey = getLocalDateKey(sevenDaysAgo);
+    const monthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 
     return state.evaluations.filter((ev) => {
       const d = new Date(ev.timestamp);
-      const members = getTeamMembersForEval(ev);
-      const memberIds = members.map((m) => m.id);
+      if (Number.isNaN(d.getTime())) return false;
+      const dateKey = getLocalDateKey(d);
+      const memberIds = getEvaluationMemberIds(ev);
+      if (locId && String(ev.locationId) !== String(locId)) return false;
 
-      if (locId && ev.locationId !== locId) return false;
-      if (staffId && !memberIds.includes(staffId) && ev.staffId !== staffId) return false;
-
-      if (currentPeriodFilter === "today" && d < startOfToday) return false;
-    if (currentPeriodFilter === "yesterday" && (d < startOfYesterday || d >= startOfToday)) return false;
-    if (currentPeriodFilter === "thisMonth") {
-      if (d.getMonth() !== now.getMonth() || d.getFullYear() !== now.getFullYear()) return false;
-    } else if (currentPeriodFilter !== "custom") {
-      return false;
-    }
-      if (currentPeriodFilter === "custom") {
-        const isoDate = d.toISOString().slice(0, 10);
-        const isoMonth = d.toISOString().slice(0, 7);
-        const hhmm = d.toTimeString().slice(0, 5);
-        if (exactDay && isoDate !== exactDay) return false;
-        if (monthVal && isoMonth !== monthVal) return false;
-        if (dateFrom && isoDate < dateFrom) return false;
-        if (dateTo && isoDate > dateTo) return false;
-        if (timeFrom && hhmm < timeFrom) return false;
-        if (timeTo && hhmm > timeTo) return false;
+      if (reportStaffScope.type === "person") {
+        if (!memberIds.includes(String(reportStaffScope.ids[0]))) return false;
+      } else if (reportStaffScope.type === "team") {
+        const actual = [...memberIds].sort();
+        const wanted = [...reportStaffScope.ids].map(String).sort();
+        if (actual.length !== wanted.length || !wanted.every((id, i) => id === actual[i])) return false;
       }
 
-      if (keyword) {
-        const loc = AppStore.getLocationById(ev.locationId);
-        const hay = [
-          ev.id,
-          ev.comment || "",
-          loc ? loc.name : "",
-          loc ? loc.zone : "",
-          loc ? (loc.building || "") : "",
-          formatTeamNames(members)
-        ]
-          .join(" ")
-          .toLowerCase();
-        if (!hay.includes(keyword)) return false;
+      if (currentPeriodFilter === "today" && dateKey !== todayKey) return false;
+      if (currentPeriodFilter === "yesterday" && dateKey !== yesterdayKey) return false;
+      if (currentPeriodFilter === "7d" && (dateKey < sevenDaysAgoKey || dateKey > todayKey)) return false;
+      if (currentPeriodFilter === "thisMonth" && !dateKey.startsWith(monthPrefix)) return false;
+      if (currentPeriodFilter === "custom") {
+        const monthKey = dateKey.slice(0, 7);
+        const hhmm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+        if (exactDay && dateKey !== exactDay) return false;
+        if (monthVal && monthKey !== monthVal) return false;
+        if (dateFrom && dateKey < dateFrom) return false;
+        if (dateTo && dateKey > dateTo) return false;
+        if (timeFrom && hhmm < timeFrom) return false;
+        if (timeTo && hhmm > timeTo) return false;
       }
       return true;
     });
   }
 
+  function getDistinctEvaluationTeams() {
+    const groups = new Map();
+    AppStore.getState().evaluations.forEach((ev) => {
+      const members = getTeamMembersForEval(ev);
+      const ids = [...new Set(members.map((m) => String(m.id)).filter(Boolean))].sort();
+      if (ids.length < 2) return;
+      const key = ids.join("|");
+      if (!groups.has(key)) groups.set(key, { ids, members });
+    });
+    return [...groups.values()];
+  }
+
+  function renderReportStaffFilterResults() {
+    const mode = document.getElementById("reportStaffFilterMode").value;
+    const query = document.getElementById("reportStaffFilterSearch").value.trim().toLocaleLowerCase("th-TH");
+    const wrap = document.getElementById("reportStaffFilterResults");
+    wrap.replaceChildren();
+    if (!query) {
+      const hint = document.createElement("p");
+      hint.className = "filter-summary-caption";
+      hint.textContent = "พิมพ์ชื่อแม่บ้านบางส่วนเพื่อค้นหา";
+      wrap.appendChild(hint);
+      return;
+    }
+    const staff = AppStore.getState().staff || [];
+    const matches = staff.filter((m) => String(m.name || "").toLocaleLowerCase("th-TH").includes(query));
+    const addOption = (label, ids, type, detail) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "report-staff-result";
+      const title = document.createElement("strong"); title.textContent = label;
+      const sub = document.createElement("span"); sub.textContent = detail || (type === "person" ? "กรองประวัติของบุคคลนี้" : "กรองประวัติของทีมนี้");
+      button.append(title, sub);
+      button.addEventListener("click", () => {
+        reportStaffScope = { type, ids, label: `${type === "person" ? "บุคคล: " : "ทีม: "}${label}` };
+        document.getElementById("reportStaffFilterModal").hidden = true;
+        renderReportsView();
+      });
+      wrap.appendChild(button);
+    };
+    if (mode === "person") {
+      matches.forEach((m) => addOption(m.name, [String(m.id)], "person", "เลือกเพื่อดูรายงานของแม่บ้านคนนี้"));
+    } else {
+      const matchingIds = new Set(matches.map((m) => String(m.id)));
+      const teams = getDistinctEvaluationTeams().filter((team) => team.members.some((m) => matchingIds.has(String(m.id))));
+      teams.forEach((team) => addOption(team.members.map((m) => m.name).join(" + "), team.ids, "team", `ทีม ${team.members.length} คน`));
+    }
+    if (!wrap.children.length) {
+      const empty = document.createElement("p"); empty.className = "filter-summary-caption";
+      empty.textContent = mode === "team" ? "ไม่พบทีมจากประวัติการประเมินที่ตรงกับชื่อนี้" : "ไม่พบรายชื่อแม่บ้านที่ตรงกัน";
+      wrap.appendChild(empty);
+    }
+  }
+
   function renderReportsView() {
   syncPeriodChipsUI();
-  updateNeedsFixBanner();
   populateReportFilterDropdowns();
   const list = getFilteredEvaluations();
+  updateNeedsFixBanner(list);
 
     const count = list.length;
     const avg = count ? (list.reduce((s, e) => s + Number(e.avgScore), 0) / count).toFixed(2) : "-";
     const excCount = list.filter((e) => Number(e.avgScore) >= 3.5).length;
     const excPct = count ? Math.round((excCount / count) * 100) + "%" : "0%";
-    const unresolvedCount = getUnresolvedEvaluations().length;
+    const unresolvedCount = new Set(list.filter((e) => !e.resolved).map((e) => String(e.locationId || e.location_id || e.locationName || e.location_name || e.id))).size;
 
     document.getElementById("kpiAvgScore").textContent = avg;
     document.getElementById("kpiTotalCount").textContent = `${count} ครั้ง`;
@@ -551,24 +597,17 @@
     document.getElementById("kpiNeedsFixCount").textContent = `${unresolvedCount} จุด`;
     document.getElementById("activeFilterSummaryText").textContent = `พบข้อมูล ${count} รายการ`;
 
+    currentAreaPage = 1;
     renderChartsAndRanks(list);
     renderHistoryCards(list);
   }function syncPeriodChipsUI() {
   document.querySelectorAll(".period-chip").forEach((chip) => {
-    const p = chip.dataset.period;
-    if (p === "all") {
-      chip.classList.add("hidden");
-      chip.style.display = "none";
-    } else {
-      chip.classList.remove("hidden");
-      chip.style.display = "";
-      chip.classList.toggle("active", p === currentPeriodFilter);
-    }
+    chip.classList.remove("hidden");
+    chip.style.display = "";
+    chip.classList.toggle("active", chip.dataset.period === currentPeriodFilter);
   });
   const customBox = document.getElementById("customDateRangeBox");
-  if (customBox) {
-    customBox.hidden = currentPeriodFilter !== "custom";
-  }
+  if (customBox) customBox.hidden = currentPeriodFilter !== "custom";
 }
 
   function renderChartsAndRanks(list) {
@@ -597,7 +636,7 @@
     });
 
    const lowItems = [...locStats].filter((i) => i.avg < 3.2).sort((a, b) => a.avg - b.avg);
-  document.getElementById("lowChartBarCountBadge").textContent = `${getUnresolvedEvaluations().length} จุด`;
+  document.getElementById("lowChartBarCountBadge").textContent = `${locStats.length} พื้นที่`;
 
   const tagsEl = document.getElementById("lowAreasLegendTags");
   if (tagsEl) tagsEl.innerHTML = "";
@@ -612,6 +651,10 @@
   // และไม่เกิด Tooltip มาขวางการปัดหน้าจอบนอุปกรณ์สัมผัส
   if (chartList) {
     chartList.replaceChildren();
+    const pageSize = 10;
+    const pageCount = Math.max(1, Math.ceil(chartSource.length / pageSize));
+    currentAreaPage = Math.min(currentAreaPage, pageCount);
+    const pageItems = chartSource.slice((currentAreaPage - 1) * pageSize, currentAreaPage * pageSize);
 
     if (!chartSource.length) {
       const empty = document.createElement("p");
@@ -619,12 +662,17 @@
       empty.textContent = "ยังไม่มีข้อมูลการประเมิน";
       chartList.appendChild(empty);
     } else {
-      chartSource.forEach((item) => {
+      pageItems.forEach((item) => {
         const score = Number(item.avg) || 0;
         const scorePercent = Math.max(0, Math.min(100, (score / 4) * 100));
         const level = score < 1.5 ? "danger" : score < 2.5 ? "warning" : "success";
         const card = document.createElement("article");
-        card.className = `area-score-item area-score-${level}`;
+        card.className = `area-score-item area-score-${level} rank-clickable`;
+        card.dataset.locId = item.loc.id;
+        card.tabIndex = 0;
+        card.setAttribute("role", "button");
+        card.setAttribute("aria-label", `ดูรายละเอียด ${item.loc.name}`);
+        card.title = "กดเพื่อดูประวัติการประเมินและแม่บ้านผู้รับผิดชอบ";
 
         const name = document.createElement("h4");
         name.className = "area-score-name";
@@ -672,6 +720,25 @@
         chartList.appendChild(card);
       });
     }
+    let pager = document.getElementById("areaComparisonPagination");
+    if (!pager) {
+      pager = document.createElement("div");
+      pager.id = "areaComparisonPagination";
+      pager.className = "area-comparison-pagination";
+      chartList.insertAdjacentElement("afterend", pager);
+    }
+    pager.replaceChildren();
+    if (chartSource.length > pageSize) {
+      const info = document.createElement("span");
+      info.textContent = `แสดง ${(currentAreaPage - 1) * pageSize + 1}–${Math.min(currentAreaPage * pageSize, chartSource.length)} จาก ${chartSource.length} พื้นที่`;
+      const controls = document.createElement("div"); controls.className = "area-page-controls";
+      const prev = document.createElement("button"); prev.type = "button"; prev.textContent = "ก่อนหน้า"; prev.disabled = currentAreaPage === 1;
+      const next = document.createElement("button"); next.type = "button"; next.textContent = "ถัดไป"; next.disabled = currentAreaPage === pageCount;
+      const page = document.createElement("strong"); page.textContent = `${currentAreaPage} / ${pageCount}`;
+      prev.addEventListener("click", () => { currentAreaPage--; renderChartsAndRanks(list); });
+      next.addEventListener("click", () => { currentAreaPage++; renderChartsAndRanks(list); });
+      controls.append(prev, page, next); pager.append(info, controls);
+    }
   }
 
 
@@ -697,7 +764,7 @@
     el.addEventListener("click", () => {
       const targetLocId = el.dataset.locId;
       const locObj = AppStore.getLocationById(targetLocId);
-      const locEvals = list.filter((ev) => ev.locationId === targetLocId);
+      const locEvals = list.filter((ev) => String(ev.locationId || ev.location_id) === String(targetLocId));
       const avgVal = locEvals.length
         ? (locEvals.reduce((sum, ev) => sum + Number(ev.avgScore), 0) / locEvals.length).toFixed(2)
         : "0.00";
@@ -739,7 +806,6 @@
 
       const historyHtml = locEvals.length
         ? locEvals
-            .slice(0, 8)
             .map((ev) => {
               const dt = formatThaiDateTime ? formatThaiDateTime(ev.timestamp) : new Date(ev.timestamp).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" });
               const evMembers = getTeamMembersForEval(ev);
@@ -1846,25 +1912,39 @@
 
     document.querySelectorAll(".period-chip").forEach((chip) => {
       chip.addEventListener("click", () => {
-        document.querySelectorAll(".period-chip").forEach((c) => c.classList.remove("active"));
-        chip.classList.add("active");
         currentPeriodFilter = chip.dataset.period;
-        document.getElementById("customDateRangeBox").hidden = currentPeriodFilter !== "custom";
         renderReportsView();
       });
     });
 
-    ["repFilterLocation", "repFilterStaff", "repFilterExactDay", "repFilterMonth", "repFilterDateFrom", "repFilterDateTo", "repFilterTimeFrom", "repFilterTimeTo"].forEach((id) => {
+    ["repFilterLocation", "repFilterExactDay", "repFilterMonth", "repFilterDateFrom", "repFilterDateTo", "repFilterTimeFrom", "repFilterTimeTo"].forEach((id) => {
       document.getElementById(id).addEventListener("change", renderReportsView);
     });
-
-    document.getElementById("applyReportSearchBtn").addEventListener("click", renderReportsView);
+    document.getElementById("openReportStaffFilterBtn").addEventListener("click", () => {
+      document.getElementById("reportStaffFilterModal").hidden = false;
+      document.getElementById("reportStaffFilterSearch").focus();
+      renderReportStaffFilterResults();
+    });
+    document.getElementById("reportStaffFilterMode").addEventListener("change", renderReportStaffFilterResults);
+    document.getElementById("reportStaffFilterSearch").addEventListener("input", renderReportStaffFilterResults);
+    document.getElementById("clearReportStaffFilterBtn").addEventListener("click", () => {
+      reportStaffScope = { type: "all", ids: [], label: "ทุกคน / ทุกทีม" };
+      document.getElementById("reportStaffFilterSearch").value = "";
+      document.getElementById("reportStaffFilterModal").hidden = true;
+      renderReportsView();
+    });
+    document.querySelectorAll('[data-close-modal="reportStaffFilterModal"]').forEach((btn) => btn.addEventListener("click", () => {
+      document.getElementById("reportStaffFilterModal").hidden = true;
+    }));
+    document.getElementById("reportStaffFilterModal").addEventListener("click", (e) => {
+      if (e.target.id === "reportStaffFilterModal") e.currentTarget.hidden = true;
+    });
     document.getElementById("resetReportFiltersBtn").addEventListener("click", () => {
-     currentPeriodFilter = "thisMonth";
-    syncPeriodChipsUI();
+      currentPeriodFilter = "all";
+      reportStaffScope = { type: "all", ids: [], label: "ทุกคน / ทุกทีม" };
       document.getElementById("customDateRangeBox").hidden = true;
-      ["repFilterLocation", "repFilterStaff", "repFilterExactDay", "repFilterMonth", "repFilterDateFrom", "repFilterDateTo", "repFilterTimeFrom", "repFilterTimeTo", "repKeywordSearch"].forEach((id) => {
-        document.getElementById(id).value = "";
+      ["repFilterLocation", "repFilterExactDay", "repFilterMonth", "repFilterDateFrom", "repFilterDateTo", "repFilterTimeFrom", "repFilterTimeTo", "reportStaffFilterSearch"].forEach((id) => {
+        const field = document.getElementById(id); if (field) field.value = "";
       });
       renderReportsView();
     });
@@ -1943,15 +2023,6 @@
     });
 
     document.getElementById("openNewLocationModalBtn").addEventListener("click", () => openLocationModal(null));
-    document.getElementById("resetSeedDataBtn").addEventListener("click", () => {
-      if (confirm("ต้องการคืนค่าข้อมูลจำลองทั้งหมด (รวมรูปหน้าแม่บ้านเริ่มต้น) ใช่หรือไม่?")) {
-        AppStore.resetToSeed();
-        renderManageView();
-        renderSpotPicker();
-        updateNeedsFixBanner();
-        showToast("คืนค่าข้อมูลจำลองเรียบร้อย");
-      }
-    });
 
     document.getElementById("locationForm").addEventListener("submit", (e) => {
       e.preventDefault();
