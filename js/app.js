@@ -1,13 +1,4 @@
 (function () {
-  // แก้ปัญหา: องค์ประกอบที่ตั้ง hidden ไม่ซ่อนจริงเมื่อ CSS กำหนด display ไว้
-  (function injectHiddenFix() {
-    if (document.getElementById("hiddenAttrFixStyle")) return;
-    const st = document.createElement("style");
-    st.id = "hiddenAttrFixStyle";
-    st.textContent = "[hidden]{display:none !important;}";
-    (document.head || document.documentElement).appendChild(st);
-  })();
-
   const ADMIN_PASSCODE = "admin001";
   let isAdminUnlocked = true;
   let isQrGuestMode = false;
@@ -308,19 +299,6 @@
   // ==========================================
   // VIEW 2: EVALUATE LOCATION (1 -> 4 + MOTION)
   // ==========================================
-  function resetEvalPhotoPreview() {
-    currentEvalPhotoData = "";
-    const input = document.getElementById("evalPhotoInput");
-    if (input) input.value = "";
-    const img = document.getElementById("evalPhotoPreviewImg");
-    if (img) img.removeAttribute("src");
-    const wrap = document.getElementById("evalPhotoPreviewWrap");
-    if (wrap) {
-      wrap.hidden = true;
-      wrap.style.display = "none";
-    }
-  }
-
   function openEvaluateForLocation(locationId, showBackBtn) {
     const loc = AppStore.getLocationById(locationId);
     if (!loc) return;
@@ -360,7 +338,18 @@
     document.getElementById("evalTimestamp").textContent = formatThaiDateTime(new Date().toISOString());
     document.getElementById("evalFormTitle").textContent = "แบบประเมินทีม: " + (form ? form.title : "-");
     document.getElementById("evalComment").value = "";
-    resetEvalPhotoPreview();
+    const photoInputEl = document.getElementById("evalPhotoInput");
+    const photoPreviewWrap = document.getElementById("evalPhotoPreviewWrap");
+    const photoPreviewImg = document.getElementById("evalPhotoPreviewImg");
+    if (photoInputEl) photoInputEl.value = "";
+    if (photoPreviewImg) {
+      photoPreviewImg.src = "";
+      photoPreviewImg.removeAttribute("src");
+    }
+    if (photoPreviewWrap) {
+      photoPreviewWrap.hidden = true;
+      photoPreviewWrap.style.display = "none";
+    }
     document.getElementById("evalValidationMsg").hidden = true;
 
     renderDynamicQuestions(form);
@@ -1774,6 +1763,8 @@
       const file = e.target.files && e.target.files[0];
       if (!file) return;
       const submitBtn = document.querySelector('#dynamicEvalForm button[type="submit"]');
+      const previewWrap = document.getElementById("evalPhotoPreviewWrap");
+      const previewImg = document.getElementById("evalPhotoPreviewImg");
       isCompressingEvalPhoto = true;
       if (submitBtn) {
         submitBtn.disabled = true;
@@ -1783,12 +1774,22 @@
         const compressed = await compressImageFile(file, 640, 0.72);
         if (compressed) {
           currentEvalPhotoData = compressed;
-          document.getElementById("evalPhotoPreviewImg").src = currentEvalPhotoData;
-          const previewWrap = document.getElementById("evalPhotoPreviewWrap");
-          previewWrap.hidden = false;
-          previewWrap.style.display = "";
+          if (previewImg) previewImg.src = currentEvalPhotoData;
+          if (previewWrap) {
+            previewWrap.hidden = false;
+            previewWrap.style.display = "";
+          }
         } else {
           currentEvalPhotoData = "";
+          e.target.value = "";
+          if (previewImg) {
+            previewImg.src = "";
+            previewImg.removeAttribute("src");
+          }
+          if (previewWrap) {
+            previewWrap.hidden = true;
+            previewWrap.style.display = "none";
+          }
           showToast("ไม่สามารถโหลดรูปภาพนี้ได้ สามารถส่งประเมินต่อได้ทันที");
         }
       } finally {
@@ -1800,10 +1801,22 @@
       }
     });
 
-    document.getElementById("removeEvalPhotoBtn").addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      resetEvalPhotoPreview();
+    document.getElementById("removeEvalPhotoBtn").addEventListener("click", () => {
+      const previewWrap = document.getElementById("evalPhotoPreviewWrap");
+      const previewImg = document.getElementById("evalPhotoPreviewImg");
+      const photoInput = document.getElementById("evalPhotoInput");
+
+      currentEvalPhotoData = "";
+      if (photoInput) photoInput.value = "";
+      if (previewImg) {
+        previewImg.src = "";
+        previewImg.removeAttribute("src");
+      }
+      if (previewWrap) {
+        previewWrap.hidden = true;
+        previewWrap.style.display = "none";
+      }
+      showToast("ลบรูปภาพประกอบแล้ว");
     });
 
     document.getElementById("dynamicEvalForm").addEventListener("submit", (e) => {
@@ -1918,7 +1931,6 @@
           console.warn("Banner update skipped:", bannerErr);
         }
 
-        resetEvalPhotoPreview();
         switchView("successView");
         window.scrollTo(0, 0);
       } catch (err) {
