@@ -1,4 +1,13 @@
 (function () {
+  // แก้ปัญหา: องค์ประกอบที่ตั้ง hidden ไม่ซ่อนจริงเมื่อ CSS กำหนด display ไว้
+  (function injectHiddenFix() {
+    if (document.getElementById("hiddenAttrFixStyle")) return;
+    const st = document.createElement("style");
+    st.id = "hiddenAttrFixStyle";
+    st.textContent = "[hidden]{display:none !important;}";
+    (document.head || document.documentElement).appendChild(st);
+  })();
+
   const ADMIN_PASSCODE = "admin001";
   let isAdminUnlocked = true;
   let isQrGuestMode = false;
@@ -299,6 +308,19 @@
   // ==========================================
   // VIEW 2: EVALUATE LOCATION (1 -> 4 + MOTION)
   // ==========================================
+  function resetEvalPhotoPreview() {
+    currentEvalPhotoData = "";
+    const input = document.getElementById("evalPhotoInput");
+    if (input) input.value = "";
+    const img = document.getElementById("evalPhotoPreviewImg");
+    if (img) img.removeAttribute("src");
+    const wrap = document.getElementById("evalPhotoPreviewWrap");
+    if (wrap) {
+      wrap.hidden = true;
+      wrap.style.display = "none";
+    }
+  }
+
   function openEvaluateForLocation(locationId, showBackBtn) {
     const loc = AppStore.getLocationById(locationId);
     if (!loc) return;
@@ -338,7 +360,7 @@
     document.getElementById("evalTimestamp").textContent = formatThaiDateTime(new Date().toISOString());
     document.getElementById("evalFormTitle").textContent = "แบบประเมินทีม: " + (form ? form.title : "-");
     document.getElementById("evalComment").value = "";
-    document.getElementById("evalPhotoPreviewWrap").hidden = true;
+    resetEvalPhotoPreview();
     document.getElementById("evalValidationMsg").hidden = true;
 
     renderDynamicQuestions(form);
@@ -1762,7 +1784,9 @@
         if (compressed) {
           currentEvalPhotoData = compressed;
           document.getElementById("evalPhotoPreviewImg").src = currentEvalPhotoData;
-          document.getElementById("evalPhotoPreviewWrap").hidden = false;
+          const previewWrap = document.getElementById("evalPhotoPreviewWrap");
+          previewWrap.hidden = false;
+          previewWrap.style.display = "";
         } else {
           currentEvalPhotoData = "";
           showToast("ไม่สามารถโหลดรูปภาพนี้ได้ สามารถส่งประเมินต่อได้ทันที");
@@ -1776,10 +1800,10 @@
       }
     });
 
-    document.getElementById("removeEvalPhotoBtn").addEventListener("click", () => {
-      currentEvalPhotoData = "";
-      document.getElementById("evalPhotoInput").value = "";
-      document.getElementById("evalPhotoPreviewWrap").hidden = true;
+    document.getElementById("removeEvalPhotoBtn").addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      resetEvalPhotoPreview();
     });
 
     document.getElementById("dynamicEvalForm").addEventListener("submit", (e) => {
@@ -1894,6 +1918,7 @@
           console.warn("Banner update skipped:", bannerErr);
         }
 
+        resetEvalPhotoPreview();
         switchView("successView");
         window.scrollTo(0, 0);
       } catch (err) {
