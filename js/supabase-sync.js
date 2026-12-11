@@ -83,38 +83,81 @@ window.CloudSync = {
      .filter((ev) => ev && ev.id !== "SYSTEM_STATE_SYNC");
   },
 
+  // Merge system collections with the latest cloud snapshot before writing.
+  // This prevents a device with an older cache from accidentally erasing
+  // locations/forms/staff that were added by another device.
+  mergeSystemState(remoteState, localState) {
+    const remote = remoteState && typeof remoteState === "object" ? remoteState : {};
+    const local = localState && typeof localState === "object" ? localState : {};
+    const merged = { ...remote, ...local };
+    const deletedKeys = ["deletedEvaluationIds", "deletedLocationIds", "deletedFormIds", "deletedStaffIds"];
+
+    deletedKeys.forEach((key) => {
+      merged[key] = [...new Set([...(remote[key] || []), ...(local[key] || [])].map(String))];
+    });
+
+    ["locations", "forms", "staff"].forEach((key) => {
+      const byId = new Map();
+      // Remote first; local wins for the same ID.
+      (Array.isArray(remote[key]) ? remote[key] : []).forEach((item) => {
+        if (item && item.id) byId.set(String(item.id), item);
+      });
+      (Array.isArray(local[key]) ? local[key] : []).forEach((item) => {
+        if (item && item.id) byId.set(String(item.id), item);
+      });
+      const deleted = new Set(merged[key === "locations" ? "deletedLocationIds" : key === "forms" ? "deletedFormIds" : "deletedStaffIds"]);
+      merged[key] = [...byId.values()].filter((item) => !deleted.has(String(item.id)));
+    });
+
+    ["buildings", "zones"].forEach((key) => {
+      merged[key] = [...new Set([...(remote[key] || []), ...(local[key] || [])].filter(Boolean))];
+    });
+
+    // Attendance is keyed by staff ID, then date. Merge at both levels.
+    merged.attendance = { ...(remote.attendance || {}) };
+    Object.entries(local.attendance || {}).forEach(([staffId, dates]) => {
+      merged.attendance[staffId] = { ...(merged.attendance[staffId] || {}), ...(dates || {}) };
+    });
+    delete merged.evaluations;
+    return merged;
+  },
+
   async saveSystemState(stateObj) {
-    if (!sbClient || !stateObj) return { ok: false };
-    const nowIso = new Date().toISOString();
-    // Do not duplicate evaluations inside the system-state row. They live only
-    // in their own table rows; a stale snapshot must never restore deleted history.
-    const safeState = JSON.parse(JSON.stringify(stateObj));
-    delete safeState.evaluations;
+    if (!sbClient || !stateObj) return { ok: false, error: new Error("ไม่พบการเชื่อมต่อ Supabase") };
+    try {
+      // Read the latest snapshot first so this device does not overwrite
+      // records that were created on another device after its last refresh.
+      const { data: currentRow, error: readError } = await sbClient
+        .from("evaluations")
+        .select("payload, created_at")
+        .eq("id", "SYSTEM_STATE_SYNC")
+        .maybeSingle();
+      if (readError) throw readError;
 
-    const row = {
-      id: "SYSTEM_STATE_SYNC",
-      location_id: "SYSTEM",
-      location_name: "SYSTEM_STATE",
-      team_members: [],
-      scores: { systemSync: true, updatedAt: nowIso },
-      total_score: 0,
-      photo_url: "",
-      note: "SYSTEM_STATE",
-      payload: {
+      const remoteState = currentRow && currentRow.payload && currentRow.payload.state
+        ? currentRow.payload.state : {};
+      const safeState = this.mergeSystemState(remoteState, stateObj);
+      const nowIso = new Date().toISOString();
+      const row = {
         id: "SYSTEM_STATE_SYNC",
-        isSystemState: true,
-        timestamp: nowIso,
-        state: safeState
-      },
-      evaluated_at: nowIso,
-      created_at: nowIso
-    };
-
-    const { error } = await sbClient
-      .from("evaluations")
-      .upsert([row], { onConflict: "id" });
-
-    return { ok: !error, error };
+        location_id: "SYSTEM",
+        location_name: "SYSTEM_STATE",
+        team_members: [],
+        scores: { systemSync: true, updatedAt: nowIso },
+        total_score: 0,
+        photo_url: "",
+        note: "SYSTEM_STATE",
+        payload: { id: "SYSTEM_STATE_SYNC", isSystemState: true, timestamp: nowIso, state: safeState },
+        evaluated_at: nowIso,
+        created_at: nowIso
+      };
+      const { error } = await sbClient.from("evaluations").upsert([row], { onConflict: "id" });
+      if (error) throw error;
+      return { ok: true, updatedAt: nowIso };
+    } catch (error) {
+      console.error("Supabase saveSystemState failed:", error);
+      return { ok: false, error };
+    }
   },
 
   async loadSystemState() {
@@ -179,7 +222,7 @@ window.CloudSync = {
 
   subscribeChanges(onChange) {
     if (!sbClient) return;
-    sbClient
+    return sbClient
       .channel("live-housekeeping-evaluations")
       .on(
         "postgres_changes",

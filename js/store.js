@@ -45,6 +45,9 @@
     if (!Array.isArray(db.zones)) db.zones = [...(window.SEED_DATA.zones || [])];
     if (!db.attendance || typeof db.attendance !== "object") db.attendance = {};
     if (!Array.isArray(db.deletedEvaluationIds)) db.deletedEvaluationIds = [];
+    if (!Array.isArray(db.deletedLocationIds)) db.deletedLocationIds = [];
+    if (!Array.isArray(db.deletedFormIds)) db.deletedFormIds = [];
+    if (!Array.isArray(db.deletedStaffIds)) db.deletedStaffIds = [];
 
     (db.staff || []).forEach((staff) => {
       if (staff.phone === undefined) staff.phone = "";
@@ -288,6 +291,7 @@
 
   function deleteStaff(id) {
     const state = getState();
+    state.deletedStaffIds = [...new Set([...(state.deletedStaffIds || []), String(id)])];
     state.staff = state.staff.filter((s) => s.id !== id);
     state.locations.forEach((loc) => {
       const nextIds = normalizeLocationStaffIds(loc).filter((sid) => sid !== id);
@@ -299,6 +303,7 @@
 
   function saveLocation(payload) {
     const state = getState();
+    if (payload.id) state.deletedLocationIds = (state.deletedLocationIds || []).filter((id) => String(id) !== String(payload.id));
     if (payload.building && !state.buildings.includes(payload.building)) state.buildings.push(payload.building);
     if (payload.zone && !state.zones.includes(payload.zone)) state.zones.push(payload.zone);
 
@@ -334,12 +339,14 @@
 
   function deleteLocation(id) {
     const state = getState();
+    state.deletedLocationIds = [...new Set([...(state.deletedLocationIds || []), String(id)])];
     state.locations = state.locations.filter((l) => l.id !== id);
     save();
   }
 
   function saveForm(payload) {
     const state = getState();
+    if (payload.id) state.deletedFormIds = (state.deletedFormIds || []).filter((id) => String(id) !== String(payload.id));
     if (payload.id) {
       const idx = state.forms.findIndex((f) => f.id === payload.id);
       if (idx !== -1) {
@@ -358,6 +365,7 @@
 
   function deleteForm(id) {
     const state = getState();
+    state.deletedFormIds = [...new Set([...(state.deletedFormIds || []), String(id)])];
     state.forms = state.forms.filter((f) => f.id !== id);
     save();
   }
