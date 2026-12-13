@@ -54,6 +54,59 @@
     }, 2800);
   }
 
+  function openAdminConfirm(title, message, confirmText = "ยืนยัน", danger = false) {
+    const modal = document.getElementById("adminActionModal");
+    const icon = document.getElementById("adminActionIcon");
+    const cancel = document.getElementById("adminActionCancel");
+    const confirm = document.getElementById("adminActionConfirm");
+    document.getElementById("adminActionTitle").textContent = title;
+    document.getElementById("adminActionMessage").textContent = message;
+    icon.innerHTML = danger ? '<i class="fa-solid fa-trash-can"></i>' : '<i class="fa-solid fa-circle-question"></i>';
+    icon.className = `admin-action-icon ${danger ? "is-danger" : ""}`;
+    confirm.textContent = confirmText;
+    confirm.className = danger ? "btn-danger-sm admin-action-confirm-danger" : "btn-primary";
+    cancel.hidden = false;
+    modal.hidden = false;
+    return new Promise((resolve) => {
+      const finish = (value) => {
+        modal.hidden = true;
+        confirm.removeEventListener("click", yes);
+        cancel.removeEventListener("click", no);
+        resolve(value);
+      };
+      const yes = () => finish(true);
+      const no = () => finish(false);
+      confirm.addEventListener("click", yes);
+      cancel.addEventListener("click", no);
+    });
+  }
+
+  function showAdminResult(title, message, success = true) {
+    const modal = document.getElementById("adminActionModal");
+    const icon = document.getElementById("adminActionIcon");
+    document.getElementById("adminActionTitle").textContent = title;
+    document.getElementById("adminActionMessage").textContent = message;
+    icon.innerHTML = success ? '<i class="fa-solid fa-check"></i>' : '<i class="fa-solid fa-circle-exclamation"></i>';
+    icon.className = `admin-action-icon ${success ? "is-success" : "is-danger"}`;
+    document.getElementById("adminActionCancel").hidden = true;
+    const confirm = document.getElementById("adminActionConfirm");
+    confirm.textContent = "ตกลง";
+    confirm.className = "btn-primary";
+    modal.hidden = false;
+    const close = () => { modal.hidden = true; confirm.removeEventListener("click", close); };
+    confirm.addEventListener("click", close);
+  }
+
+  function openZoneEditor(oldName = "") {
+    const form = document.getElementById("zoneEditorForm");
+    form.reset();
+    document.getElementById("zoneEditorOldName").value = oldName;
+    document.getElementById("zoneEditorTitle").textContent = oldName ? "แก้ไขชื่อประเภทพื้นที่" : "เพิ่มประเภทพื้นที่";
+    document.getElementById("zoneEditorName").value = oldName;
+    document.getElementById("zoneEditorModal").hidden = false;
+    setTimeout(() => document.getElementById("zoneEditorName").focus(), 40);
+  }
+
   function todayAttendanceKey() {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -217,9 +270,12 @@
     const state = AppStore.getState();
     const searchVal = (document.getElementById("spotSearchInput").value || "").trim().toLowerCase();
 
-    const defaultTypes = ["ห้องน้ำ", "ห้องเรียน", "ทางเดิน", "โรงอาหาร"];
-  const locationTypes = state.locations.map((l) => l.zone).filter(Boolean);
-  const zones = ["ALL", ...new Set([...defaultTypes, ...locationTypes])];
+    const deletedZones = new Set((state.deletedZoneNames || []).map(String));
+    const liveZones = [...new Set((state.zones || []).filter(Boolean).map(String))]
+      .filter((zone) => !deletedZones.has(zone))
+      .sort((a, b) => a.localeCompare(b, "th"));
+    const zones = ["ALL", ...liveZones];
+    if (currentZoneFilter !== "ALL" && !liveZones.includes(currentZoneFilter)) currentZoneFilter = "ALL";
   const chipsWrap = document.getElementById("spotZoneFilterChips");
   chipsWrap.innerHTML = zones
     .map((z) => {
@@ -1291,29 +1347,34 @@
         const form = AppStore.getFormById(loc.formId);
         return `<div class="admin-grouped-location-item"><div class="admin-grouped-location-main"><span class="spot-code-pill">${adminEscape(loc.code)}${loc.building ? ` · ${adminEscape(loc.building)}` : ""}</span><strong>${adminEscape(loc.name)}</strong><small>แม่บ้าน ${members.length} คน · ${adminEscape(form ? form.title : "ไม่ระบุชุดแบบประเมิน")}</small></div><div class="admin-item-actions"><button type="button" class="btn-outline-sm btn-qr-loc" data-id="${adminEscape(loc.id)}" title="ดู QR"><i class="fa-solid fa-qrcode"></i></button><button type="button" class="btn-outline-sm btn-edit-loc" data-id="${adminEscape(loc.id)}" title="แก้ไข"><i class="fa-solid fa-pen"></i></button><button type="button" class="btn-danger-sm btn-del-loc" data-id="${adminEscape(loc.id)}" title="ลบ"><i class="fa-solid fa-trash"></i></button></div></div>`;
       }).join("");
-      return `<details class="admin-location-group" open><summary><span><i class="fa-solid fa-folder-open"></i> ${safeZone}</span><span class="admin-group-count">${items.length} จุด <i class="fa-solid fa-chevron-down"></i></span></summary><div class="admin-location-group-body">${rows || `<div class="admin-empty-search">${query ? "ไม่พบจุดประเมินที่ตรงกับคำค้นหา" : "ยังไม่มีจุดประเมินในประเภทนี้"}</div>`}</div></details>`;
+      return `<details class="admin-location-group" open><summary><span><i class="fa-solid fa-folder-open"></i> ${safeZone}</span><span class="admin-group-summary-actions"><button type="button" class="zone-action-btn btn-edit-zone-group" data-zone="${adminEscape(encodeURIComponent(zone))}" aria-label="แก้ไขชื่อประเภท ${safeZone}" title="แก้ไขชื่อประเภท"><i class="fa-solid fa-pen"></i></button><span class="admin-group-count">${items.length} จุด <i class="fa-solid fa-chevron-down"></i></span></span></summary><div class="admin-location-group-body">${rows || `<div class="admin-empty-search">${query ? "ไม่พบจุดประเมินที่ตรงกับคำค้นหา" : "ยังไม่มีจุดประเมินในประเภทนี้"}</div>`}</div></details>`;
     }).join("");
     locationsWrap.innerHTML = `<div class="zone-manager-compact-heading"><strong><i class="fa-solid fa-location-dot"></i> จุดประเมินตามประเภท</strong><span>${filteredZones.reduce((n,z)=>n+(state.locations||[]).filter(l=>l.zone===z && (!query || z.toLocaleLowerCase().includes(query) || [l.name,l.code,l.building].some(v=>String(v||"").toLocaleLowerCase().includes(query)))).length,0)} จุด</span></div>${groups || `<div class="admin-empty-search">ไม่พบข้อมูลที่ตรงกับคำค้นหา</div>`}`;
 
-    wrap.querySelectorAll(".btn-edit-zone").forEach((btn) => btn.addEventListener("click", () => {
-      const oldZone = decodeURIComponent(btn.dataset.zone);
-      const next = prompt(`แก้ไขชื่อประเภทพื้นที่ “${oldZone}”`, oldZone);
-      if (next === null) return;
-      const result = AppStore.renameZone(oldZone, next);
-      if (!result.ok) { showToast(result.message); return; }
-      renderManageView(); renderSpotPicker(); showToast("แก้ไขชื่อประเภทพื้นที่เรียบร้อยแล้ว");
+    const editZone = async (encodedZone) => {
+      const oldZone = decodeURIComponent(encodedZone);
+      openZoneEditor(oldZone);
+    };
+    wrap.querySelectorAll(".btn-edit-zone").forEach((btn) => btn.addEventListener("click", () => editZone(btn.dataset.zone)));
+    locationsWrap.querySelectorAll(".btn-edit-zone-group").forEach((btn) => btn.addEventListener("click", (event) => {
+      event.preventDefault(); event.stopPropagation(); editZone(btn.dataset.zone);
     }));
-    wrap.querySelectorAll(".btn-del-zone:not(:disabled)").forEach((btn) => btn.addEventListener("click", () => {
+    wrap.querySelectorAll(".btn-del-zone:not(:disabled)").forEach((btn) => btn.addEventListener("click", async () => {
       const zone = decodeURIComponent(btn.dataset.zone);
-      if (!confirm(`ยืนยันลบประเภท “${zone}” ใช่หรือไม่?`)) return;
+      const confirmed = await openAdminConfirm("ยืนยันการลบประเภทพื้นที่", `ต้องการลบประเภท “${zone}” ใช่หรือไม่?`, "ยืนยันลบ", true);
+      if (!confirmed) return;
       const result = AppStore.deleteZone(zone);
-      if (result.ok) { renderManageView(); renderSpotPicker(); showToast("ลบประเภทพื้นที่เรียบร้อยแล้ว"); }
-      else showToast(result.message || "ไม่สามารถลบประเภทนี้ได้");
+      if (result.ok) { renderManageView(); renderSpotPicker(); showAdminResult("ลบประเภทสำเร็จ", `ลบประเภท “${zone}” เรียบร้อยแล้ว`); }
+      else showAdminResult("ไม่สามารถลบได้", result.message || "ไม่สามารถลบประเภทนี้ได้", false);
     }));
     locationsWrap.querySelectorAll(".btn-qr-loc").forEach((b) => b.addEventListener("click", () => openQrPreviewModal(b.dataset.id)));
     locationsWrap.querySelectorAll(".btn-edit-loc").forEach((b) => b.addEventListener("click", () => openLocationModal(b.dataset.id)));
-    locationsWrap.querySelectorAll(".btn-del-loc").forEach((b) => b.addEventListener("click", () => {
-      if (confirm("ยืนยันลบจุดประเมินนี้ใช่หรือไม่?")) { AppStore.deleteLocation(b.dataset.id); renderManageView(); renderSpotPicker(); showToast("ลบจุดประเมินเรียบร้อยแล้ว"); }
+    locationsWrap.querySelectorAll(".btn-del-loc").forEach((b) => b.addEventListener("click", async () => {
+      const loc = AppStore.getLocationById(b.dataset.id);
+      const confirmed = await openAdminConfirm("ยืนยันการลบจุดประเมิน", `ต้องการลบ “${loc ? loc.name : "จุดประเมินนี้"}” ใช่หรือไม่?`, "ยืนยันลบ", true);
+      if (!confirmed) return;
+      AppStore.deleteLocation(b.dataset.id); renderManageView(); renderSpotPicker();
+      showAdminResult("ลบจุดประเมินสำเร็จ", "ลบข้อมูลจุดประเมินเรียบร้อยแล้ว");
     }));
     bindClearSearch("adminAreaSearch", "clearAdminAreaSearch", renderAdminZones);
   }
@@ -1327,9 +1388,10 @@
     const forms = (state.forms || []).filter((f) => !query || [f.title, f.desc].some((v) => String(v || "").toLocaleLowerCase().includes(query)));
     wrap.innerHTML = forms.map((f) => `<div class="admin-item-card"><div><h4 style="margin:0 0 2px;font-size:15px;">${adminEscape(f.title)}</h4><div style="font-size:12.5px;color:#64748b;">${adminEscape(f.desc || "-")} (${(f.questions || []).length} ข้อคำถาม)</div></div><div class="admin-item-actions"><button type="button" class="btn-outline-sm btn-edit-frm" data-id="${adminEscape(f.id)}"><i class="fa-solid fa-pen"></i> แก้ไข</button><button type="button" class="btn-danger-sm btn-del-frm" data-id="${adminEscape(f.id)}"><i class="fa-solid fa-trash"></i></button></div></div>`).join("") || `<div class="admin-empty-search">${query ? "ไม่พบชุดแบบประเมินที่ตรงกับคำค้นหา" : "ยังไม่มีชุดแบบประเมิน"}</div>`;
     wrap.querySelectorAll(".btn-edit-frm").forEach((b) => b.addEventListener("click", () => openFormBuilderModal(b.dataset.id)));
-    wrap.querySelectorAll(".btn-del-frm").forEach((b) => b.addEventListener("click", () => {
-      if (AppStore.getState().forms.length <= 1) { showToast("ต้องมีชุดแบบประเมินอย่างน้อย 1 ชุด"); return; }
-      if (confirm("ยืนยันลบชุดแบบประเมินนี้?")) { AppStore.deleteForm(b.dataset.id); renderManageView(); showToast("ลบชุดแบบประเมินแล้ว"); }
+    wrap.querySelectorAll(".btn-del-frm").forEach((b) => b.addEventListener("click", async () => {
+      if (AppStore.getState().forms.length <= 1) { showAdminResult("ไม่สามารถลบได้", "ต้องมีชุดแบบประเมินอย่างน้อย 1 ชุด", false); return; }
+      const confirmed = await openAdminConfirm("ยืนยันการลบชุดแบบประเมิน", "ต้องการลบชุดแบบประเมินนี้ใช่หรือไม่?", "ยืนยันลบ", true);
+      if (confirmed) { AppStore.deleteForm(b.dataset.id); renderManageView(); showAdminResult("ลบชุดแบบประเมินสำเร็จ", "ลบชุดแบบประเมินเรียบร้อยแล้ว"); }
     }));
     bindClearSearch("adminFormsSearch", "clearAdminFormsSearch", renderAdminForms);
   }
@@ -1344,8 +1406,9 @@
       return `<div class="admin-item-card"><div class="admin-staff-card-left">${avatarHtml}<div style="min-width:0;"><h4 style="margin:0 0 2px;font-size:15px;">${adminEscape(s.name)}</h4><div style="font-size:12.5px;color:#64748b;">${s.phone ? `โทร ${adminEscape(s.phone)}` : "ไม่ระบุเบอร์โทร"} · ${adminEscape(s.responsibleArea || "ไม่ระบุพื้นที่รับผิดชอบ")}</div>${s.note ? `<div style="font-size:12px;color:#94a3b8;">หมายเหตุ: ${adminEscape(s.note)}</div>` : ""}</div></div><div class="admin-item-actions"><button type="button" class="btn-outline-sm btn-edit-stf" data-id="${adminEscape(s.id)}"><i class="fa-solid fa-pen"></i> แก้ไข</button><button type="button" class="btn-danger-sm btn-del-stf" data-id="${adminEscape(s.id)}"><i class="fa-solid fa-trash"></i></button></div></div>`;
     }).join("") || `<div class="admin-empty-search">${query ? "ไม่พบรายชื่อแม่บ้านที่ตรงกับคำค้นหา" : "ยังไม่มีข้อมูลแม่บ้าน"}</div>`;
     wrap.querySelectorAll(".btn-edit-stf").forEach((b) => b.addEventListener("click", () => openStaffModal(b.dataset.id)));
-    wrap.querySelectorAll(".btn-del-stf").forEach((b) => b.addEventListener("click", () => {
-      if (confirm("ยืนยันลบรายชื่อแม่บ้านท่านนี้?")) { AppStore.deleteStaff(b.dataset.id); renderManageView(); renderSpotPicker(); showToast("ลบข้อมูลแม่บ้านแล้ว"); }
+    wrap.querySelectorAll(".btn-del-stf").forEach((b) => b.addEventListener("click", async () => {
+      const confirmed = await openAdminConfirm("ยืนยันการลบข้อมูลแม่บ้าน", "ต้องการลบรายชื่อแม่บ้านนี้ใช่หรือไม่?", "ยืนยันลบ", true);
+      if (confirmed) { AppStore.deleteStaff(b.dataset.id); renderManageView(); renderSpotPicker(); showAdminResult("ลบข้อมูลสำเร็จ", "ลบข้อมูลแม่บ้านเรียบร้อยแล้ว"); }
     }));
     bindClearSearch("adminStaffSearch", "clearAdminStaffSearch", renderAdminStaff);
   }
@@ -1729,19 +1792,17 @@
 
     document.getElementById("spotSearchInput").addEventListener("input", renderSpotPicker);
     document.getElementById("locStaffSearchInput").addEventListener("input", renderLocStaffMultiList);
-    document.getElementById("toggleAddZoneFormBtn")?.addEventListener("click", () => {
-      const form = document.getElementById("addZoneForm");
-      form.hidden = !form.hidden;
-      if (!form.hidden) document.getElementById("newZoneNameInput")?.focus();
-    });
-    document.getElementById("addZoneForm")?.addEventListener("submit", (e) => {
+    document.getElementById("toggleAddZoneFormBtn")?.addEventListener("click", () => openZoneEditor());
+    document.getElementById("zoneEditorForm")?.addEventListener("submit", (e) => {
       e.preventDefault();
-      const input = document.getElementById("newZoneNameInput");
-      const result = AppStore.addZone(input.value);
-      if (!result || !result.ok) { showToast((result && result.message) || "ไม่สามารถเพิ่มประเภทได้"); return; }
-      input.value = "";
-      document.getElementById("addZoneForm").hidden = true;
-      renderManageView(); renderSpotPicker(); showToast("เพิ่มประเภทพื้นที่เรียบร้อยแล้ว");
+      const oldName = document.getElementById("zoneEditorOldName").value;
+      const nextName = document.getElementById("zoneEditorName").value.trim();
+      const result = oldName ? AppStore.renameZone(oldName, nextName) : AppStore.addZone(nextName);
+      if (!result || !result.ok) { showAdminResult("บันทึกไม่สำเร็จ", (result && result.message) || "กรุณาตรวจสอบข้อมูล", false); return; }
+      document.getElementById("zoneEditorModal").hidden = true;
+      currentZoneFilter = "ALL";
+      renderManageView(); renderSpotPicker();
+      showAdminResult(oldName ? "แก้ไขประเภทสำเร็จ" : "เพิ่มประเภทสำเร็จ", oldName ? `เปลี่ยนชื่อเป็น “${result.zone}” เรียบร้อยแล้ว` : `เพิ่มประเภท “${result.zone}” เรียบร้อยแล้ว`);
     });
 
     const zoneInput = document.getElementById("locZoneInput");
@@ -2136,7 +2197,7 @@
       document.getElementById("locationModal").hidden = true;
       renderManageView();
       renderSpotPicker();
-      showToast("บันทึกจุดสแกนและสมาชิกทีมเรียบร้อย");
+      showAdminResult("บันทึกจุดประเมินสำเร็จ", "บันทึกข้อมูลจุดประเมินและสมาชิกทีมเรียบร้อยแล้ว");
     });
 
     document.getElementById("openNewFormModalBtn").addEventListener("click", () => openFormBuilderModal(null));
@@ -2155,7 +2216,7 @@
       });
       document.getElementById("formBuilderModal").hidden = true;
       renderManageView();
-      showToast("บันทึกชุดแบบประเมินเรียบร้อย");
+      showAdminResult("บันทึกชุดแบบประเมินสำเร็จ", "บันทึกชุดแบบประเมินเรียบร้อยแล้ว");
     });
 
     document.getElementById("openNewStaffModalBtn").addEventListener("click", () => openStaffModal(null));
@@ -2189,7 +2250,7 @@
       if (!document.getElementById("reportsView").hidden) {
         renderReportsView();
       }
-      showToast("บันทึกข้อมูลและรูปแม่บ้านเรียบร้อย");
+      showAdminResult("บันทึกข้อมูลแม่บ้านสำเร็จ", "บันทึกข้อมูลและรูปภาพแม่บ้านเรียบร้อยแล้ว");
     });
 
     document.getElementById("openStaffAttendanceBtn").addEventListener("click", (e) => openStaffAttendance(e.currentTarget.dataset.staffId));

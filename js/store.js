@@ -49,6 +49,8 @@
     if (!Array.isArray(db.deletedFormIds)) db.deletedFormIds = [];
     if (!Array.isArray(db.deletedStaffIds)) db.deletedStaffIds = [];
     if (!Array.isArray(db.deletedZoneNames)) db.deletedZoneNames = [];
+    const deletedZoneNames = new Set(db.deletedZoneNames.map(String));
+    db.zones = [...new Set(db.zones.map(String))].filter((zone) => !deletedZoneNames.has(zone));
 
     (db.staff || []).forEach((staff) => {
       if (staff.phone === undefined) staff.phone = "";
@@ -514,8 +516,11 @@
           evaluations: current.evaluations,
           deletedEvaluationIds: Array.isArray(rs.deletedEvaluationIds)
             ? [...new Set([...(current.deletedEvaluationIds || []), ...rs.deletedEvaluationIds])]
-            : (current.deletedEvaluationIds || [])
+            : (current.deletedEvaluationIds || []),
+          deletedZoneNames: [...new Set([...(current.deletedZoneNames || []), ...(Array.isArray(rs.deletedZoneNames) ? rs.deletedZoneNames : [])].map(String))]
         };
+        const deletedZones = new Set(db.deletedZoneNames.map(String));
+        db.zones = [...new Set((db.zones || []).map(String))].filter((zone) => !deletedZones.has(zone));
 
         (db.locations || []).forEach((loc) => {
           const ids = normalizeLocationStaffIds(loc);
