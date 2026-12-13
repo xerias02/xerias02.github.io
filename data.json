@@ -1,0 +1,211 @@
+{
+  "maids": [
+    {
+      "id": 1,
+      "name": "คุณสมศรี รักงาน",
+      "nickname": "ศรี",
+      "area": "โซน A • ล็อบบี้ & โถงรับแขก",
+      "shift": "เช้า (07:00–16:00)",
+      "dailyScore": 94.5,
+      "monthlyScore": 93.8,
+      "tasksCompleted": 28,
+      "tasksTotal": 29,
+      "avatarBg": "#dbeafe",
+      "avatarAccent": "#1d4ed8",
+      "hairColor": "#1e293b",
+      "shirtColor": "#3b82f6",
+      "status": "ยอดเยี่ยม"
+    },
+    {
+      "id": 2,
+      "name": "คุณนภา สะอาดตา",
+      "nickname": "นภา",
+      "area": "โซน B • อาคารพักอาศัย ชั้น 1–3",
+      "shift": "เช้า (07:00–16:00)",
+      "dailyScore": 91.0,
+      "monthlyScore": 90.4,
+      "tasksCompleted": 26,
+      "tasksTotal": 28,
+      "avatarBg": "#dcfce7",
+      "avatarAccent": "#15803d",
+      "hairColor": "#27272a",
+      "shirtColor": "#10b981",
+      "status": "ดีมาก"
+    },
+    {
+      "id": 3,
+      "name": "คุณมาลี ใจดี",
+      "nickname": "มาลี",
+      "area": "โซน C • ห้องอาหาร & ส่วนกลาง",
+      "shift": "บ่าย (11:00–20:00)",
+      "dailyScore": 88.5,
+      "monthlyScore": 89.2,
+      "tasksCompleted": 25,
+      "tasksTotal": 28,
+      "avatarBg": "#fef3c7",
+      "avatarAccent": "#b45309",
+      "hairColor": "#3f2e21",
+      "shirtColor": "#f59e0b",
+      "status": "ดี"
+    },
+    {
+      "id": 4,
+      "name": "คุณวิไล เพียรทำ",
+      "nickname": "วิไล",
+      "area": "โซน D • อาคารพักอาศัย ชั้น 4–6",
+      "shift": "เช้า (07:00–16:00)",
+      "dailyScore": 82.0,
+      "monthlyScore": 84.5,
+      "tasksCompleted": 23,
+      "tasksTotal": 28,
+      "avatarBg": "#ede9fe",
+      "avatarAccent": "#6d28d9",
+      "hairColor": "#18181b",
+      "shirtColor": "#8b5cf6",
+      "status": "ต้องติดตาม"
+    },
+    {
+      "id": 5,
+      "name": "คุณอรทัย ไวงาน",
+      "nickname": "อร",
+      "area": "โซน E • ห้องประชุม & สำนักงาน",
+      "shift": "เช้า (07:00–16:00)",
+      "dailyScore": 96.0,
+      "monthlyScore": 95.1,
+      "tasksCompleted": 30,
+      "tasksTotal": 30,
+      "avatarBg": "#fce7f3",
+      "avatarAccent": "#be185d",
+      "hairColor": "#1c1917",
+      "shirtColor": "#ec4899",
+      "status": "ยอดเยี่ยม"
+    },
+    {
+      "id": 6,
+      "name": "คุณดวงใจ ใส่ใจ",
+      "nickname": "ดวง",
+      "area": "โซน F • ฟิตเนส & สระว่ายน้ำ",
+      "shift": "บ่าย (11:00–20:00)",
+      "dailyScore": 86.5,
+      "monthlyScore": 87.0,
+      "tasksCompleted": 24,
+      "tasksTotal": 28,
+      "avatarBg": "#e0f2fe",
+      "avatarAccent": "#0369a1",
+      "hairColor": "#292524",
+      "shirtColor": "#0ea5e9",
+      "status": "ดี"
+    },
+    {
+      "id": 7,
+      "name": "คุณรัตนา เนี้ยบทุกจุด",
+      "nickname": "รัตน์",
+      "area": "โซน G • ลานจอดรถ & ทางเดิน",
+      "shift": "เช้า (07:00–16:00)",
+      "dailyScore": 79.5,
+      "monthlyScore": 81.2,
+      "tasksCompleted": 22,
+      "tasksTotal": 28,
+      "avatarBg": "#ffedd5",
+      "avatarAccent": "#c2410c",
+      "hairColor": "#1f2937",
+      "shirtColor": "#f97316",
+      "status": "ต้องติดตาม"
+    },
+    {
+      "id": 8,
+      "name": "คุณกัญญา พร้อมลุย",
+      "nickname": "กัญญา",
+      "area": "โซน H • คลังอุปกรณ์ & ซักรีด",
+      "shift": "บ่าย (11:00–20:00)",
+      "dailyScore": 92.5,
+      "monthlyScore": 91.6,
+      "tasksCompleted": 27,
+      "tasksTotal": 29,
+      "avatarBg": "#ccfbf1",
+      "avatarAccent": "#0f766e",
+      "hairColor": "#111827",
+      "shirtColor": "#14b8a6",
+      "status": "ดีมาก"
+    }
+  ],
+  "areas": [
+    "โซน A • ล็อบบี้ & โถงรับแขก",
+    "โซน B • อาคารพักอาศัย ชั้น 1–3",
+    "โซน C • ห้องอาหาร & ส่วนกลาง",
+    "โซน D • อาคารพักอาศัย ชั้น 4–6",
+    "โซน E • ห้องประชุม & สำนักงาน",
+    "โซน F • ฟิตเนส & สระว่ายน้ำ",
+    "โซน G • ลานจอดรถ & ทางเดิน",
+    "โซน H • คลังอุปกรณ์ & ซักรีด"
+  ],
+  "monthlyTrend": [
+    {
+      "month": "มิ.ย.",
+      "avg": 85.4,
+      "lowest": 76.0
+    },
+    {
+      "month": "ก.ค.",
+      "avg": 86.8,
+      "lowest": 77.5
+    },
+    {
+      "month": "ส.ค.",
+      "avg": 87.5,
+      "lowest": 78.0
+    },
+    {
+      "month": "ก.ย.",
+      "avg": 88.2,
+      "lowest": 78.5
+    },
+    {
+      "month": "ต.ค.",
+      "avg": 88.9,
+      "lowest": 79.0
+    },
+    {
+      "month": "พ.ย.",
+      "avg": 88.8,
+      "lowest": 79.5
+    }
+  ],
+  "dailyTrend": [
+    {
+      "day": "จ.",
+      "avg": 87.5,
+      "lowest": 78.0
+    },
+    {
+      "day": "อ.",
+      "avg": 88.2,
+      "lowest": 79.0
+    },
+    {
+      "day": "พ.",
+      "avg": 89.0,
+      "lowest": 78.5
+    },
+    {
+      "day": "พฤ.",
+      "avg": 88.6,
+      "lowest": 79.0
+    },
+    {
+      "day": "ศ.",
+      "avg": 90.1,
+      "lowest": 80.0
+    },
+    {
+      "day": "ส.",
+      "avg": 89.4,
+      "lowest": 79.5
+    },
+    {
+      "day": "อา.",
+      "avg": 88.8,
+      "lowest": 79.5
+    }
+  ]
+}
