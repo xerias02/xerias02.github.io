@@ -115,11 +115,18 @@
           <textarea id="evalComment" rows="2" placeholder="ระบุรายละเอียดเพิ่มเติมตามสภาพจริง ณ เวลาตรวจ..."></textarea>
 
           <div class="photo-attach-box">
-            <label for="evalPhotoInput" class="photo-upload-label">
-              <i class="fa-solid fa-camera"></i> แนบไฟล์รูปภาพประกอบ (ไม่บังคับ)
-            </label>
-            <input type="file" id="evalPhotoInput" accept="image/*" capture="environment" multiple class="photo-file-input">
-            <small class="field-hint">เลือกภาพได้หลายภาพ สามารถถ่ายภาพหรือเลือกจากอุปกรณ์ได้</small>
+            <div class="photo-upload-heading"><i class="fa-solid fa-camera"></i> แนบรูปภาพประกอบ (ไม่บังคับ)</div>
+            <div class="photo-upload-actions">
+              <button type="button" id="takeEvalPhotoBtn" class="photo-source-btn">
+                <i class="fa-solid fa-camera"></i><span>ถ่ายภาพ</span>
+              </button>
+              <button type="button" id="chooseEvalPhotoBtn" class="photo-source-btn">
+                <i class="fa-solid fa-images"></i><span>เลือกจากอุปกรณ์</span>
+              </button>
+            </div>
+            <input type="file" id="evalPhotoCameraInput" accept="image/*" capture="environment" class="photo-file-input" tabindex="-1" aria-hidden="true">
+            <input type="file" id="evalPhotoInput" accept="image/*" multiple class="photo-file-input" tabindex="-1" aria-hidden="true">
+            <small class="field-hint">เลือกภาพได้หลายภาพพร้อมกัน หรือถ่ายภาพเพิ่มทีละภาพได้</small>
             <div id="evalPhotoPreviewWrap" class="photo-preview-grid" hidden></div>
           </div>
         </div>
@@ -372,7 +379,7 @@
     <section id="manageView" class="view" hidden>
       <div class="admin-segmented-tabs" role="tablist">
         <button type="button" class="seg-tab active" data-admin-tab="tabLocations">
-          <i class="fa-solid fa-qrcode"></i> จุดสแกน QR
+          <i class="fa-solid fa-map-location-dot"></i> พื้นที่ประเมิน
         </button>
         <button type="button" class="seg-tab" data-admin-tab="tabForms">
           <i class="fa-solid fa-list-check"></i> ชุดแบบประเมิน
@@ -383,22 +390,29 @@
       </div>
 
       <div id="tabLocations" class="admin-tab-panel active">
-        <div class="admin-section-intro">
+        <div class="admin-section-intro admin-area-intro">
           <div>
-            <h3>จัดการจุดสแกน QR Code</h3>
-            <p>สร้าง แก้ไข ลบจุดสแกน ผูกชุดแบบประเมินและจัดทีมแม่บ้านหลายคนต่อจุด พร้อมดู/ทดสอบ QR Code ของแต่ละจุด</p>
+            <h3>จัดการพื้นที่ประเมิน</h3>
+            <p>จัดการประเภทพื้นที่และจุดประเมินทั้งหมดในหมวดหมู่เดียวกัน</p>
           </div>
-          <div style="display:flex; gap:8px;">
-            <button type="button" id="openNewLocationModalBtn" class="btn-primary" style="flex:1;">
-              <i class="fa-solid fa-plus"></i> เพิ่มจุดสแกนใหม่
-            </button>
+          <div class="admin-primary-actions">
+            <button type="button" id="openNewLocationModalBtn" class="btn-primary"><i class="fa-solid fa-plus"></i> เพิ่มจุดประเมิน</button>
+            <button type="button" id="toggleAddZoneFormBtn" class="btn-secondary"><i class="fa-solid fa-folder-plus"></i> เพิ่มประเภทพื้นที่</button>
           </div>
         </div>
-        <div class="admin-section-intro" style="margin-top:16px;">
-          <div><h3>จัดการประเภทพื้นที่</h3><p>ลบประเภทที่ไม่ต้องการใช้งานได้ โดยประเภทที่ยังมีจุดประเมินผูกอยู่จะยังลบไม่ได้</p></div>
-        </div>
-        <div id="adminZonesList" class="zone-admin-list"></div>
-        <div id="adminLocationsList" class="admin-item-list"></div>
+        <form id="addZoneForm" class="zone-add-form zone-add-form-collapsed" hidden>
+          <input type="text" id="newZoneNameInput" class="input-text" maxlength="60" placeholder="ชื่อประเภทพื้นที่ใหม่ เช่น ห้องเรียน" required>
+          <button type="submit" class="btn-primary"><i class="fa-solid fa-plus"></i> บันทึกประเภท</button>
+        </form>
+        <section class="admin-data-section zone-manager-panel">
+          <div class="admin-data-section-heading"><div><h3>ประเภทพื้นที่และจุดประเมิน</h3><p>ค้นหาได้ทั้งชื่อประเภทและชื่อจุดประเมิน กดหัวข้อเพื่อยุบหรือขยายรายการ</p></div></div>
+          <div class="admin-search-row">
+            <div class="admin-search-input-wrap"><i class="fa-solid fa-magnifying-glass"></i><input type="search" id="adminAreaSearch" class="input-text" placeholder="ค้นหาประเภทหรือจุดประเมิน..." autocomplete="off"></div>
+            <button type="button" class="btn-clear-search" id="clearAdminAreaSearch" hidden><i class="fa-solid fa-xmark"></i> ล้าง</button>
+          </div>
+          <div id="adminZonesList" class="zone-admin-list"></div>
+          <div id="adminLocationsList" class="admin-grouped-location-list"></div>
+        </section>
       </div>
 
       <div id="tabForms" class="admin-tab-panel" hidden>
@@ -411,6 +425,7 @@
             <i class="fa-solid fa-plus"></i> สร้างชุดแบบประเมินใหม่
           </button>
         </div>
+        <div class="admin-search-row"><div class="admin-search-input-wrap"><i class="fa-solid fa-magnifying-glass"></i><input type="search" id="adminFormsSearch" class="input-text" placeholder="ค้นหาชุดแบบประเมิน..." autocomplete="off"></div><button type="button" class="btn-clear-search" id="clearAdminFormsSearch" hidden><i class="fa-solid fa-xmark"></i> ล้าง</button></div>
         <div id="adminFormsList" class="admin-item-list"></div>
       </div>
 
@@ -424,6 +439,7 @@
             <i class="fa-solid fa-user-plus"></i> เพิ่มรายชื่อแม่บ้าน
           </button>
         </div>
+        <div class="admin-search-row"><div class="admin-search-input-wrap"><i class="fa-solid fa-magnifying-glass"></i><input type="search" id="adminStaffSearch" class="input-text" placeholder="ค้นหาชื่อแม่บ้าน..." autocomplete="off"></div><button type="button" class="btn-clear-search" id="clearAdminStaffSearch" hidden><i class="fa-solid fa-xmark"></i> ล้าง</button></div>
         <div id="adminStaffList" class="admin-item-list"></div>
       </div>
     </section>
