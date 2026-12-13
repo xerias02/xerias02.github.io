@@ -118,13 +118,9 @@
             <label for="evalPhotoInput" class="photo-upload-label">
               <i class="fa-solid fa-camera"></i> แนบไฟล์รูปภาพประกอบ (ไม่บังคับ)
             </label>
-            <input type="file" id="evalPhotoInput" accept="image/*" capture="environment" class="photo-file-input">
-            <div id="evalPhotoPreviewWrap" class="photo-preview-wrap" hidden>
-              <img id="evalPhotoPreviewImg" src="" alt="ตัวอย่างรูปภาพที่แนบ">
-              <button type="button" id="removeEvalPhotoBtn" class="btn-danger-sm">
-                <i class="fa-solid fa-trash"></i> ลบรูป
-              </button>
-            </div>
+            <input type="file" id="evalPhotoInput" accept="image/*" capture="environment" multiple class="photo-file-input">
+            <small class="field-hint">เลือกภาพได้หลายภาพ สามารถถ่ายภาพหรือเลือกจากอุปกรณ์ได้</small>
+            <div id="evalPhotoPreviewWrap" class="photo-preview-grid" hidden></div>
           </div>
         </div>
 
@@ -398,6 +394,10 @@
             </button>
           </div>
         </div>
+        <div class="admin-section-intro" style="margin-top:16px;">
+          <div><h3>จัดการประเภทพื้นที่</h3><p>ลบประเภทที่ไม่ต้องการใช้งานได้ โดยประเภทที่ยังมีจุดประเมินผูกอยู่จะยังลบไม่ได้</p></div>
+        </div>
+        <div id="adminZonesList" class="zone-admin-list"></div>
         <div id="adminLocationsList" class="admin-item-list"></div>
       </div>
 
@@ -470,18 +470,17 @@
         <input type="hidden" id="locEditId">
         <div class="field-group">
           <label for="locNameInput">ชื่อจุดสแกน / สถานที่ *</label>
-          <input type="text" id="locNameInput" class="input-text" placeholder="เช่น ห้องน้ำหญิง อาคาร 1 ชั้น 2" required>
+          <input type="text" id="locNameInput" class="input-text" placeholder="เช่น ห้องน้ำหญิง อาคาร 1 ชั้น 2" autocomplete="new-password" required>
         </div>
        <div class="field-group">
         <label for="locBuildingSelect">อาคารสถานที่ (พื้นที่/อาคารหลักที่มีหลายจุดย่อย) *</label>
-        <input type="text" id="locBuildingSelect" class="input-text" list="buildingOptionsList" placeholder="เลือกอาคารหรือพิมพ์ชื่ออาคารหลัก เช่น อาคาร 1" autocomplete="off" required>
-        <datalist id="buildingOptionsList"></datalist>
+        <input type="text" id="locBuildingSelect" class="input-text" placeholder="พิมพ์ชื่ออาคารหรือพื้นที่หลัก เช่น อาคาร 1" autocomplete="new-password" required>
         <small class="field-hint">ระบุอาคารหรือพื้นที่หลักที่มีหลายจุดย่อยภายใน เช่น อาคารเรียน อาคารสำนักงาน หรือโซนหลัก</small>
       </div>
       <div class="field-group">
         <label for="locZoneInput">ประเภท *</label>
-        <input type="text" id="locZoneInput" class="input-text" list="zoneOptionsList" placeholder="เลือกหรือพิมพ์ประเภท เช่น ห้องน้ำ, ห้องเรียน, ทางเดิน, โรงอาหาร" autocomplete="off" required>
-        <datalist id="zoneOptionsList"></datalist>
+        <input type="text" id="locZoneInput" class="input-text" placeholder="พิมพ์ประเภท เช่น ห้องน้ำ หรือ ห้องเรียน" autocomplete="new-password" required>
+        <div id="zoneSuggestList" class="autocomplete-suggestions" hidden></div>
         <small class="field-hint">เลือกหมวดหมู่ประเภทพื้นที่ เช่น ห้องน้ำ ห้องเรียน ทางเดิน โรงอาหาร เพื่อใช้กรองในหน้าเลือกจุดประเมิน</small>
       </div>
 
