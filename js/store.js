@@ -343,12 +343,41 @@
     save();
   }
 
+  function addZone(zone) {
+    const state = getState();
+    const name = String(zone || "").trim().replace(/\\s+/g, " ");
+    if (!name) return { ok: false, message: "กรุณาระบุชื่อประเภทพื้นที่" };
+    const exists = (state.zones || []).some((item) => String(item).trim().toLocaleLowerCase() === name.toLocaleLowerCase());
+    if (exists) return { ok: false, message: "มีประเภทพื้นที่นี้อยู่แล้ว" };
+    state.zones = [...(state.zones || []), name].sort((a, b) => a.localeCompare(b, "th"));
+    state.deletedZoneNames = (state.deletedZoneNames || []).filter((item) => String(item).toLocaleLowerCase() !== name.toLocaleLowerCase());
+    save();
+    return { ok: true, zone: name };
+  }
+
+  function renameZone(oldZone, newZone) {
+    const state = getState();
+    const oldName = String(oldZone || "").trim();
+    const newName = String(newZone || "").trim().replace(/\s+/g, " ");
+    if (!oldName || !newName) return { ok: false, message: "กรุณาระบุชื่อประเภทพื้นที่" };
+    if (oldName === newName) return { ok: false, message: "ไม่มีการเปลี่ยนแปลงชื่อประเภท" };
+    const exists = (state.zones || []).some((item) => String(item).trim().toLocaleLowerCase() === newName.toLocaleLowerCase() && item !== oldName);
+    if (exists) return { ok: false, message: "มีประเภทพื้นที่ชื่อนี้อยู่แล้ว" };
+    if (!(state.zones || []).includes(oldName)) return { ok: false, message: "ไม่พบประเภทพื้นที่เดิม" };
+    state.zones = (state.zones || []).map((item) => item === oldName ? newName : item).sort((a, b) => a.localeCompare(b, "th"));
+    (state.locations || []).forEach((loc) => { if (loc.zone === oldName) loc.zone = newName; });
+    // Tombstone the old label so a stale device cannot reintroduce it during cloud merge.
+    state.deletedZoneNames = [...new Set([...(state.deletedZoneNames || []).filter((item) => String(item).toLocaleLowerCase() !== newName.toLocaleLowerCase()), oldName])];
+    save();
+    return { ok: true, zone: newName };
+  }
+
   function deleteZone(zone) {
     const state = getState();
     const name = String(zone || "").trim();
     if (!name) return { ok: false, message: "ไม่พบชื่อประเภทพื้นที่" };
     if ((state.locations || []).some((loc) => loc.zone === name)) {
-      return { ok: false, message: "ประเภทนี้ยังมีจุดประเมินใช้งานอยู่ กรุณาแก้ไขหรือลบจุดประเมินก่อน" };
+      return { ok: false, message: "ประเภทนี้ยังมีจุดประเมินใช้งานอยู่ กรุณาย้ายหรือลบจุดประเมินก่อน" };
     }
     state.zones = (state.zones || []).filter((item) => item !== name);
     state.deletedZoneNames = [...new Set([...(state.deletedZoneNames || []), name])];
@@ -547,6 +576,8 @@
     deleteStaff,
     saveLocation,
     deleteLocation,
+    addZone,
+    renameZone,
     deleteZone,
     saveForm,
     deleteForm,
