@@ -2302,3 +2302,18 @@ body.qr-guest-mode #bottomNavBar.hidden {
   .admin-search-row { gap:6px; }
   .btn-clear-search { padding:8px 9px; }
 }
+
+/* Branded admin confirmation and result dialogs */
+.admin-action-sheet { max-width: 430px; }
+.admin-action-sheet h3 { margin: 4px 0 8px; font-size: 18px; }
+.admin-action-sheet > p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.65; }
+.admin-action-icon { width: 54px; height: 54px; margin: 0 auto 12px; display:grid; place-items:center; border-radius:18px; background:#e0f2fe; color:#0369a1; font-size:23px; }
+.admin-action-icon.is-danger { background:#fff1f2; color:#e11d48; }
+.admin-action-icon.is-success { background:#dcfce7; color:#15803d; }
+.admin-action-footer { justify-content:center; margin-top:20px; }
+.admin-action-footer > button { min-width:112px; }
+.admin-action-confirm-danger { min-height:40px; padding:9px 14px; border:0; border-radius:10px; background:#e11d48; color:#fff; font:inherit; font-weight:700; cursor:pointer; }
+.admin-group-summary-actions { display:flex; align-items:center; gap:9px; }
+.admin-group-summary-actions .zone-action-btn { width:31px; height:31px; }
+.admin-location-group > summary { cursor:pointer; }
+.admin-location-group > summary .btn-edit-zone-group { cursor:pointer; }
