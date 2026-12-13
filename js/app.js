@@ -1334,7 +1334,7 @@
         <div class="zone-admin-card-icon"><i class="fa-solid fa-folder"></i></div>
         <div class="zone-admin-card-info"><strong>${safeZone}</strong><small>${usedCount} จุดประเมิน</small></div>
         <button type="button" class="zone-action-btn btn-edit-zone" data-zone="${adminEscape(encodeURIComponent(zone))}" aria-label="แก้ไขประเภท ${safeZone}" title="แก้ไขชื่อ"><i class="fa-solid fa-pen"></i></button>
-        <button type="button" class="zone-action-btn zone-delete-btn btn-del-zone" data-zone="${adminEscape(encodeURIComponent(zone))}" ${usedCount ? 'disabled title="ยังมีจุดประเมินใช้งานอยู่ กรุณาย้ายหรือลบจุดประเมินก่อน"' : 'title="ลบประเภท"'} aria-label="ลบประเภท ${safeZone}"><i class="fa-solid fa-trash-can"></i></button>
+        <button type="button" class="zone-action-btn zone-delete-btn btn-del-zone" data-zone="${adminEscape(encodeURIComponent(zone))}" title="ลบประเภท (จุดประเมินเดิมจะยังอยู่ แต่ไม่สังกัดประเภทนี้)" aria-label="ลบประเภท ${safeZone}"><i class="fa-solid fa-trash-can"></i></button>
       </div>`;
     }).join("");
 
@@ -1361,7 +1361,9 @@
     }));
     wrap.querySelectorAll(".btn-del-zone:not(:disabled)").forEach((btn) => btn.addEventListener("click", async () => {
       const zone = decodeURIComponent(btn.dataset.zone);
-      const confirmed = await openAdminConfirm("ยืนยันการลบประเภทพื้นที่", `ต้องการลบประเภท “${zone}” ใช่หรือไม่?`, "ยืนยันลบ", true);
+      const usedCount = (AppStore.getState().locations || []).filter((loc) => loc.zone === zone).length;
+      const detail = usedCount ? `ต้องการลบประเภท “${zone}” ใช่หรือไม่? จุดประเมิน ${usedCount} จุดจะยังคงอยู่ แต่จะถูกนำออกจากประเภทนี้` : `ต้องการลบประเภท “${zone}” ใช่หรือไม่?`;
+      const confirmed = await openAdminConfirm("ยืนยันการลบประเภทพื้นที่", detail, "ยืนยันลบ", true);
       if (!confirmed) return;
       const result = AppStore.deleteZone(zone);
       if (result.ok) { renderManageView(); renderSpotPicker(); showAdminResult("ลบประเภทสำเร็จ", `ลบประเภท “${zone}” เรียบร้อยแล้ว`); }

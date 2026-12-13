@@ -7,6 +7,14 @@
 
   let db = null;
 
+  function normalizeZoneName(value) {
+    return String(value == null ? "" : value).normalize("NFKC").trim().replace(/\s+/g, " ");
+  }
+
+  function zoneKey(value) {
+    return normalizeZoneName(value).toLocaleLowerCase();
+  }
+
   function normalizeLocationStaffIds(loc) {
     if (!loc) return [];
     if (Array.isArray(loc.staffIds)) {
@@ -52,9 +60,15 @@
     if (!Array.isArray(db.restoredZoneNames)) db.restoredZoneNames = [];
     // An explicit re-creation must override an older deletion tombstone that
     // may still exist in another device's cached/cloud snapshot.
-    const restoredZoneNames = new Set(db.restoredZoneNames.map(String));
-    const deletedZoneNames = new Set(db.deletedZoneNames.map(String).filter((name) => !restoredZoneNames.has(name)));
-    db.zones = [...new Set(db.zones.map(String))].filter((zone) => !deletedZoneNames.has(zone));
+    db.deletedZoneNames = [...new Set(db.deletedZoneNames.map(normalizeZoneName).filter(Boolean))];
+    db.restoredZoneNames = [...new Set(db.restoredZoneNames.map(normalizeZoneName).filter(Boolean))];
+    const restoredZoneKeys = new Set(db.restoredZoneNames.map(zoneKey));
+    const deletedZoneKeys = new Set(db.deletedZoneNames.map(zoneKey).filter((key) => !restoredZoneKeys.has(key)));
+    const uniqueZones = new Map();
+    db.zones.map(normalizeZoneName).filter(Boolean).forEach((zone) => {
+      if (!deletedZoneKeys.has(zoneKey(zone)) && !uniqueZones.has(zoneKey(zone))) uniqueZones.set(zoneKey(zone), zone);
+    });
+    db.zones = [...uniqueZones.values()];
 
     (db.staff || []).forEach((staff) => {
       if (staff.phone === undefined) staff.phone = "";
@@ -64,7 +78,9 @@
 
     (db.locations || []).forEach((loc) => {
       if (loc.building && !db.buildings.includes(loc.building)) db.buildings.push(loc.building);
-      if (loc.zone && !db.zones.includes(loc.zone)) db.zones.push(loc.zone);
+      // Do not recreate deleted categories from historical location labels.
+      // Keep the location record but detach it from a deleted category.
+      if (loc.zone && deletedZoneKeys.has(zoneKey(loc.zone))) loc.zone = "";
       const ids = normalizeLocationStaffIds(loc);
       loc.staffIds = ids;
       loc.staffId = ids[0] || "";
@@ -315,10 +331,11 @@
     if (payload.id) state.deletedLocationIds = (state.deletedLocationIds || []).filter((id) => String(id) !== String(payload.id));
     if (payload.building && !state.buildings.includes(payload.building)) state.buildings.push(payload.building);
     if (payload.zone) {
-      const zoneName = String(payload.zone).trim();
-      state.deletedZoneNames = (state.deletedZoneNames || []).filter((name) => String(name) !== zoneName);
-      state.restoredZoneNames = [...new Set([...(state.restoredZoneNames || []), zoneName])];
-      if (!state.zones.includes(zoneName)) state.zones.push(zoneName);
+      const zoneName = normalizeZoneName(payload.zone);
+      state.deletedZoneNames = (state.deletedZoneNames || []).filter((name) => zoneKey(name) !== zoneKey(zoneName));
+      state.restoredZoneNames = [...new Set([...(state.restoredZoneNames || []).filter((name) => zoneKey(name) !== zoneKey(zoneName)), zoneName])];
+      if (!state.zones.some((item) => zoneKey(item) === zoneKey(zoneName))) state.zones.push(zoneName);
+      payload.zone = zoneName;
     }
 
     const normalizedStaffIds = Array.isArray(payload.staffIds)
@@ -353,45 +370,48 @@
 
   function addZone(zone) {
     const state = getState();
-    const name = String(zone || "").trim().replace(/\\s+/g, " ");
+    const name = normalizeZoneName(zone);
     if (!name) return { ok: false, message: "กรุณาระบุชื่อประเภทพื้นที่" };
-    const exists = (state.zones || []).some((item) => String(item).trim().toLocaleLowerCase() === name.toLocaleLowerCase());
+    const exists = (state.zones || []).some((item) => zoneKey(item) === zoneKey(name));
     if (exists) return { ok: false, message: "มีประเภทพื้นที่นี้อยู่แล้ว" };
     state.zones = [...(state.zones || []), name].sort((a, b) => a.localeCompare(b, "th"));
-    state.deletedZoneNames = (state.deletedZoneNames || []).filter((item) => String(item).toLocaleLowerCase() !== name.toLocaleLowerCase());
-    state.restoredZoneNames = [...new Set([...(state.restoredZoneNames || []).filter((item) => String(item).toLocaleLowerCase() !== name.toLocaleLowerCase()), name])];
+    state.deletedZoneNames = (state.deletedZoneNames || []).filter((item) => zoneKey(item) !== zoneKey(name));
+    state.restoredZoneNames = [...new Set([...(state.restoredZoneNames || []).filter((item) => zoneKey(item) !== zoneKey(name)), name])];
     save();
     return { ok: true, zone: name };
   }
 
   function renameZone(oldZone, newZone) {
     const state = getState();
-    const oldName = String(oldZone || "").trim();
-    const newName = String(newZone || "").trim().replace(/\s+/g, " ");
+    const oldName = normalizeZoneName(oldZone);
+    const newName = normalizeZoneName(newZone);
     if (!oldName || !newName) return { ok: false, message: "กรุณาระบุชื่อประเภทพื้นที่" };
-    if (oldName === newName) return { ok: false, message: "ไม่มีการเปลี่ยนแปลงชื่อประเภท" };
-    const exists = (state.zones || []).some((item) => String(item).trim().toLocaleLowerCase() === newName.toLocaleLowerCase() && item !== oldName);
-    if (exists) return { ok: false, message: "มีประเภทพื้นที่ชื่อนี้อยู่แล้ว" };
-    if (!(state.zones || []).includes(oldName)) return { ok: false, message: "ไม่พบประเภทพื้นที่เดิม" };
-    state.zones = (state.zones || []).map((item) => item === oldName ? newName : item).sort((a, b) => a.localeCompare(b, "th"));
-    (state.locations || []).forEach((loc) => { if (loc.zone === oldName) loc.zone = newName; });
-    // The new label is an explicit active value; the old label remains deleted.
-    state.deletedZoneNames = [...new Set([...(state.deletedZoneNames || []).filter((item) => String(item).toLocaleLowerCase() !== newName.toLocaleLowerCase()), oldName])];
-    state.restoredZoneNames = [...new Set([...(state.restoredZoneNames || []).filter((item) => String(item).toLocaleLowerCase() !== newName.toLocaleLowerCase()), newName])];
+    if (zoneKey(oldName) === zoneKey(newName)) return { ok: false, message: "ไม่มีการเปลี่ยนแปลงชื่อประเภท" };
+    if ((state.zones || []).some((item) => zoneKey(item) === zoneKey(newName))) return { ok: false, message: "มีประเภทพื้นที่ชื่อนี้อยู่แล้ว" };
+    if (!(state.zones || []).some((item) => zoneKey(item) === zoneKey(oldName))) return { ok: false, message: "ไม่พบประเภทพื้นที่เดิม" };
+    state.zones = (state.zones || []).map((item) => zoneKey(item) === zoneKey(oldName) ? newName : normalizeZoneName(item)).sort((a, b) => a.localeCompare(b, "th"));
+    (state.locations || []).forEach((loc) => { if (zoneKey(loc.zone) === zoneKey(oldName)) loc.zone = newName; });
+    state.deletedZoneNames = [...new Set([...(state.deletedZoneNames || []).filter((item) => zoneKey(item) !== zoneKey(newName)), oldName])];
+    state.restoredZoneNames = [...new Set([...(state.restoredZoneNames || []).filter((item) => zoneKey(item) !== zoneKey(newName)), newName])];
     save();
     return { ok: true, zone: newName };
   }
 
   function deleteZone(zone) {
     const state = getState();
-    const name = String(zone || "").trim();
+    const name = normalizeZoneName(zone);
     if (!name) return { ok: false, message: "ไม่พบชื่อประเภทพื้นที่" };
-    if ((state.locations || []).some((loc) => loc.zone === name)) {
-      return { ok: false, message: "ประเภทนี้ยังมีจุดประเมินใช้งานอยู่ กรุณาย้ายหรือลบจุดประเมินก่อน" };
-    }
-    state.zones = (state.zones || []).filter((item) => item !== name);
-    state.restoredZoneNames = (state.restoredZoneNames || []).filter((item) => String(item) !== name);
-    state.deletedZoneNames = [...new Set([...(state.deletedZoneNames || []), name])];
+    const exists = (state.zones || []).some((item) => zoneKey(item) === zoneKey(name));
+    if (!exists) return { ok: false, message: "ไม่พบประเภทพื้นที่นี้ หรือถูกลบไปแล้ว" };
+
+    // Preserve evaluation locations, but detach them from the deleted category.
+    // This makes every category deletable without silently deleting assessment data.
+    (state.locations || []).forEach((loc) => {
+      if (zoneKey(loc.zone) === zoneKey(name)) loc.zone = "";
+    });
+    state.zones = (state.zones || []).filter((item) => zoneKey(item) !== zoneKey(name));
+    state.restoredZoneNames = (state.restoredZoneNames || []).filter((item) => zoneKey(item) !== zoneKey(name));
+    state.deletedZoneNames = [...new Set([...(state.deletedZoneNames || []).filter((item) => zoneKey(item) !== zoneKey(name)), name])];
     save();
     return { ok: true };
   }

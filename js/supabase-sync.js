@@ -1,6 +1,13 @@
 const SUPABASE_URL = "https://wrjgdkcqtdkwblxpuajl.supabase.co";
 const SUPABASE_KEY = "sb_publishable_4iZsmc2JzgezoCLZGpnghw_s8uBhcze";
 
+function normalizeSyncedZone(value) {
+  return String(value == null ? "" : value).normalize("NFKC").trim().replace(/\s+/g, " ");
+}
+function syncedZoneKey(value) { return normalizeSyncedZone(value).toLocaleLowerCase(); }
+
+let systemStateSaveQueue = Promise.resolve();
+
 const sbClient = window.supabase
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
   : null;
@@ -91,11 +98,11 @@ window.CloudSync = {
     const local = localState && typeof localState === "object" ? localState : {};
     const merged = { ...remote, ...local };
     const deletedKeys = ["deletedEvaluationIds", "deletedLocationIds", "deletedFormIds", "deletedStaffIds"];
-    merged.deletedZoneNames = [...new Set([...(remote.deletedZoneNames || []), ...(local.deletedZoneNames || [])].map(String))];
+    merged.deletedZoneNames = [...new Set([...(remote.deletedZoneNames || []), ...(local.deletedZoneNames || [])].map(normalizeSyncedZone).filter(Boolean))];
     // Explicitly re-added/renamed zone names override stale deletion tombstones.
-    merged.restoredZoneNames = [...new Set([...(remote.restoredZoneNames || []), ...(local.restoredZoneNames || [])].map(String))];
-    const restoredZones = new Set(merged.restoredZoneNames);
-    merged.deletedZoneNames = merged.deletedZoneNames.filter((name) => !restoredZones.has(name));
+    merged.restoredZoneNames = [...new Set([...(remote.restoredZoneNames || []), ...(local.restoredZoneNames || [])].map(normalizeSyncedZone).filter(Boolean))];
+    const restoredZones = new Set(merged.restoredZoneNames.map(syncedZoneKey));
+    merged.deletedZoneNames = merged.deletedZoneNames.filter((name) => !restoredZones.has(syncedZoneKey(name)));
 
     deletedKeys.forEach((key) => {
       merged[key] = [...new Set([...(remote[key] || []), ...(local[key] || [])].map(String))];
@@ -115,8 +122,17 @@ window.CloudSync = {
     });
 
     ["buildings", "zones"].forEach((key) => {
-      const values = [...new Set([...(remote[key] || []), ...(local[key] || [])].filter(Boolean))];
-      merged[key] = key === "zones" ? values.filter((name) => !merged.deletedZoneNames.includes(String(name)) || restoredZones.has(String(name))) : values;
+      const rawValues = [...(remote[key] || []), ...(local[key] || [])].filter(Boolean);
+      if (key === "zones") {
+        const byKey = new Map();
+        rawValues.map(normalizeSyncedZone).filter(Boolean).forEach((name) => {
+          if (!byKey.has(syncedZoneKey(name))) byKey.set(syncedZoneKey(name), name);
+        });
+        const deleted = new Set(merged.deletedZoneNames.map(syncedZoneKey));
+        merged[key] = [...byKey.entries()].filter(([key]) => !deleted.has(key) || restoredZones.has(key)).map(([, name]) => name);
+      } else {
+        merged[key] = [...new Set(rawValues)];
+      }
     });
 
     // Attendance is keyed by staff ID, then date. Merge at both levels.
@@ -128,7 +144,14 @@ window.CloudSync = {
     return merged;
   },
 
-  async saveSystemState(stateObj) {
+  saveSystemState(stateObj) {
+    const snapshot = stateObj ? JSON.parse(JSON.stringify(stateObj)) : null;
+    const task = systemStateSaveQueue.catch(() => null).then(() => this._saveSystemStateNow(snapshot));
+    systemStateSaveQueue = task.catch(() => null);
+    return task;
+  },
+
+  async _saveSystemStateNow(stateObj) {
     if (!sbClient || !stateObj) return { ok: false, error: new Error("ไม่พบการเชื่อมต่อ Supabase") };
     try {
       // Read the latest snapshot first so this device does not overwrite
