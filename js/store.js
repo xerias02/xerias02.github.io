@@ -49,7 +49,11 @@
     if (!Array.isArray(db.deletedFormIds)) db.deletedFormIds = [];
     if (!Array.isArray(db.deletedStaffIds)) db.deletedStaffIds = [];
     if (!Array.isArray(db.deletedZoneNames)) db.deletedZoneNames = [];
-    const deletedZoneNames = new Set(db.deletedZoneNames.map(String));
+    if (!Array.isArray(db.restoredZoneNames)) db.restoredZoneNames = [];
+    // An explicit re-creation must override an older deletion tombstone that
+    // may still exist in another device's cached/cloud snapshot.
+    const restoredZoneNames = new Set(db.restoredZoneNames.map(String));
+    const deletedZoneNames = new Set(db.deletedZoneNames.map(String).filter((name) => !restoredZoneNames.has(name)));
     db.zones = [...new Set(db.zones.map(String))].filter((zone) => !deletedZoneNames.has(zone));
 
     (db.staff || []).forEach((staff) => {
@@ -311,8 +315,10 @@
     if (payload.id) state.deletedLocationIds = (state.deletedLocationIds || []).filter((id) => String(id) !== String(payload.id));
     if (payload.building && !state.buildings.includes(payload.building)) state.buildings.push(payload.building);
     if (payload.zone) {
-      state.deletedZoneNames = (state.deletedZoneNames || []).filter((name) => name !== payload.zone);
-      if (!state.zones.includes(payload.zone)) state.zones.push(payload.zone);
+      const zoneName = String(payload.zone).trim();
+      state.deletedZoneNames = (state.deletedZoneNames || []).filter((name) => String(name) !== zoneName);
+      state.restoredZoneNames = [...new Set([...(state.restoredZoneNames || []), zoneName])];
+      if (!state.zones.includes(zoneName)) state.zones.push(zoneName);
     }
 
     const normalizedStaffIds = Array.isArray(payload.staffIds)
@@ -353,6 +359,7 @@
     if (exists) return { ok: false, message: "มีประเภทพื้นที่นี้อยู่แล้ว" };
     state.zones = [...(state.zones || []), name].sort((a, b) => a.localeCompare(b, "th"));
     state.deletedZoneNames = (state.deletedZoneNames || []).filter((item) => String(item).toLocaleLowerCase() !== name.toLocaleLowerCase());
+    state.restoredZoneNames = [...new Set([...(state.restoredZoneNames || []).filter((item) => String(item).toLocaleLowerCase() !== name.toLocaleLowerCase()), name])];
     save();
     return { ok: true, zone: name };
   }
@@ -368,8 +375,9 @@
     if (!(state.zones || []).includes(oldName)) return { ok: false, message: "ไม่พบประเภทพื้นที่เดิม" };
     state.zones = (state.zones || []).map((item) => item === oldName ? newName : item).sort((a, b) => a.localeCompare(b, "th"));
     (state.locations || []).forEach((loc) => { if (loc.zone === oldName) loc.zone = newName; });
-    // Tombstone the old label so a stale device cannot reintroduce it during cloud merge.
+    // The new label is an explicit active value; the old label remains deleted.
     state.deletedZoneNames = [...new Set([...(state.deletedZoneNames || []).filter((item) => String(item).toLocaleLowerCase() !== newName.toLocaleLowerCase()), oldName])];
+    state.restoredZoneNames = [...new Set([...(state.restoredZoneNames || []).filter((item) => String(item).toLocaleLowerCase() !== newName.toLocaleLowerCase()), newName])];
     save();
     return { ok: true, zone: newName };
   }
@@ -382,6 +390,7 @@
       return { ok: false, message: "ประเภทนี้ยังมีจุดประเมินใช้งานอยู่ กรุณาย้ายหรือลบจุดประเมินก่อน" };
     }
     state.zones = (state.zones || []).filter((item) => item !== name);
+    state.restoredZoneNames = (state.restoredZoneNames || []).filter((item) => String(item) !== name);
     state.deletedZoneNames = [...new Set([...(state.deletedZoneNames || []), name])];
     save();
     return { ok: true };
@@ -517,9 +526,11 @@
           deletedEvaluationIds: Array.isArray(rs.deletedEvaluationIds)
             ? [...new Set([...(current.deletedEvaluationIds || []), ...rs.deletedEvaluationIds])]
             : (current.deletedEvaluationIds || []),
-          deletedZoneNames: [...new Set([...(current.deletedZoneNames || []), ...(Array.isArray(rs.deletedZoneNames) ? rs.deletedZoneNames : [])].map(String))]
+          deletedZoneNames: [...new Set([...(current.deletedZoneNames || []), ...(Array.isArray(rs.deletedZoneNames) ? rs.deletedZoneNames : [])].map(String))],
+          restoredZoneNames: [...new Set([...(current.restoredZoneNames || []), ...(Array.isArray(rs.restoredZoneNames) ? rs.restoredZoneNames : [])].map(String))]
         };
-        const deletedZones = new Set(db.deletedZoneNames.map(String));
+        const restoredZones = new Set(db.restoredZoneNames.map(String));
+        const deletedZones = new Set(db.deletedZoneNames.map(String).filter((name) => !restoredZones.has(name)));
         db.zones = [...new Set((db.zones || []).map(String))].filter((zone) => !deletedZones.has(zone));
 
         (db.locations || []).forEach((loc) => {

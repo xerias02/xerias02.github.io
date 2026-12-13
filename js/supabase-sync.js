@@ -92,6 +92,10 @@ window.CloudSync = {
     const merged = { ...remote, ...local };
     const deletedKeys = ["deletedEvaluationIds", "deletedLocationIds", "deletedFormIds", "deletedStaffIds"];
     merged.deletedZoneNames = [...new Set([...(remote.deletedZoneNames || []), ...(local.deletedZoneNames || [])].map(String))];
+    // Explicitly re-added/renamed zone names override stale deletion tombstones.
+    merged.restoredZoneNames = [...new Set([...(remote.restoredZoneNames || []), ...(local.restoredZoneNames || [])].map(String))];
+    const restoredZones = new Set(merged.restoredZoneNames);
+    merged.deletedZoneNames = merged.deletedZoneNames.filter((name) => !restoredZones.has(name));
 
     deletedKeys.forEach((key) => {
       merged[key] = [...new Set([...(remote[key] || []), ...(local[key] || [])].map(String))];
@@ -112,7 +116,7 @@ window.CloudSync = {
 
     ["buildings", "zones"].forEach((key) => {
       const values = [...new Set([...(remote[key] || []), ...(local[key] || [])].filter(Boolean))];
-      merged[key] = key === "zones" ? values.filter((name) => !merged.deletedZoneNames.includes(String(name))) : values;
+      merged[key] = key === "zones" ? values.filter((name) => !merged.deletedZoneNames.includes(String(name)) || restoredZones.has(String(name))) : values;
     });
 
     // Attendance is keyed by staff ID, then date. Merge at both levels.
