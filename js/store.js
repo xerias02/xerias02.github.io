@@ -15,6 +15,57 @@
     return normalizeZoneName(value).toLocaleLowerCase();
   }
 
+  function recordZoneChange(state, name, action) {
+    const key = zoneKey(name);
+    if (!key) return;
+    if (!state.zoneChanges || typeof state.zoneChanges !== "object" || Array.isArray(state.zoneChanges)) state.zoneChanges = {};
+    state.zoneChanges[key] = { name: normalizeZoneName(name), action, updatedAt: new Date().toISOString() };
+  }
+
+  function applyZoneState(state) {
+    if (!Array.isArray(state.zones)) state.zones = [];
+    if (!Array.isArray(state.deletedZoneNames)) state.deletedZoneNames = [];
+    if (!Array.isArray(state.restoredZoneNames)) state.restoredZoneNames = [];
+    if (!state.zoneChanges || typeof state.zoneChanges !== "object" || Array.isArray(state.zoneChanges)) state.zoneChanges = {};
+
+    // Migrate legacy name-only markers. When old snapshots contain both markers
+    // without timestamps, deletion wins; a new explicit add/rename writes a newer event.
+    const legacyDeleted = new Set(state.deletedZoneNames.map(zoneKey).filter(Boolean));
+    const legacyRestored = new Set(state.restoredZoneNames.map(zoneKey).filter(Boolean));
+    const allLegacyKeys = new Set([...legacyDeleted, ...legacyRestored]);
+    allLegacyKeys.forEach((key) => {
+      if (!state.zoneChanges[key]) {
+        const name = state.deletedZoneNames.find((v) => zoneKey(v) === key)
+          || state.restoredZoneNames.find((v) => zoneKey(v) === key) || key;
+        state.zoneChanges[key] = { name: normalizeZoneName(name), action: legacyDeleted.has(key) ? "deleted" : "active", updatedAt: "1970-01-01T00:00:00.000Z" };
+      }
+    });
+
+    const activeByKey = new Map();
+    state.zones.map(normalizeZoneName).filter(Boolean).forEach((name) => {
+      const key = zoneKey(name);
+      const change = state.zoneChanges[key];
+      if (change && change.action === "deleted") return;
+      if (!activeByKey.has(key)) activeByKey.set(key, name);
+    });
+    state.zones = [...activeByKey.values()].sort((a, b) => a.localeCompare(b, "th"));
+
+    const deletedKeys = new Set(Object.entries(state.zoneChanges)
+      .filter(([, change]) => change && change.action === "deleted")
+      .map(([key]) => key));
+    (state.locations || []).forEach((loc) => {
+      if (!loc || !loc.zone) return;
+      const change = state.zoneChanges[zoneKey(loc.zone)];
+      if (change && change.action === "renamed" && change.renamedTo) loc.zone = change.renamedTo;
+      else if (deletedKeys.has(zoneKey(loc.zone))) loc.zone = "";
+    });
+    state.deletedZoneNames = [...deletedKeys].map((key) => state.zoneChanges[key].name || key);
+    state.restoredZoneNames = Object.entries(state.zoneChanges)
+      .filter(([, change]) => change && change.action === "active")
+      .map(([, change]) => change.name);
+    return state;
+  }
+
   function normalizeLocationStaffIds(loc) {
     if (!loc) return [];
     if (Array.isArray(loc.staffIds)) {
@@ -58,17 +109,7 @@
     if (!Array.isArray(db.deletedStaffIds)) db.deletedStaffIds = [];
     if (!Array.isArray(db.deletedZoneNames)) db.deletedZoneNames = [];
     if (!Array.isArray(db.restoredZoneNames)) db.restoredZoneNames = [];
-    // An explicit re-creation must override an older deletion tombstone that
-    // may still exist in another device's cached/cloud snapshot.
-    db.deletedZoneNames = [...new Set(db.deletedZoneNames.map(normalizeZoneName).filter(Boolean))];
-    db.restoredZoneNames = [...new Set(db.restoredZoneNames.map(normalizeZoneName).filter(Boolean))];
-    const restoredZoneKeys = new Set(db.restoredZoneNames.map(zoneKey));
-    const deletedZoneKeys = new Set(db.deletedZoneNames.map(zoneKey).filter((key) => !restoredZoneKeys.has(key)));
-    const uniqueZones = new Map();
-    db.zones.map(normalizeZoneName).filter(Boolean).forEach((zone) => {
-      if (!deletedZoneKeys.has(zoneKey(zone)) && !uniqueZones.has(zoneKey(zone))) uniqueZones.set(zoneKey(zone), zone);
-    });
-    db.zones = [...uniqueZones.values()];
+    applyZoneState(db);
 
     (db.staff || []).forEach((staff) => {
       if (staff.phone === undefined) staff.phone = "";
@@ -78,9 +119,6 @@
 
     (db.locations || []).forEach((loc) => {
       if (loc.building && !db.buildings.includes(loc.building)) db.buildings.push(loc.building);
-      // Do not recreate deleted categories from historical location labels.
-      // Keep the location record but detach it from a deleted category.
-      if (loc.zone && deletedZoneKeys.has(zoneKey(loc.zone))) loc.zone = "";
       const ids = normalizeLocationStaffIds(loc);
       loc.staffIds = ids;
       loc.staffId = ids[0] || "";
@@ -375,8 +413,8 @@
     const exists = (state.zones || []).some((item) => zoneKey(item) === zoneKey(name));
     if (exists) return { ok: false, message: "มีประเภทพื้นที่นี้อยู่แล้ว" };
     state.zones = [...(state.zones || []), name].sort((a, b) => a.localeCompare(b, "th"));
-    state.deletedZoneNames = (state.deletedZoneNames || []).filter((item) => zoneKey(item) !== zoneKey(name));
-    state.restoredZoneNames = [...new Set([...(state.restoredZoneNames || []).filter((item) => zoneKey(item) !== zoneKey(name)), name])];
+    recordZoneChange(state, name, "active");
+    applyZoneState(state);
     save();
     return { ok: true, zone: name };
   }
@@ -391,8 +429,10 @@
     if (!(state.zones || []).some((item) => zoneKey(item) === zoneKey(oldName))) return { ok: false, message: "ไม่พบประเภทพื้นที่เดิม" };
     state.zones = (state.zones || []).map((item) => zoneKey(item) === zoneKey(oldName) ? newName : normalizeZoneName(item)).sort((a, b) => a.localeCompare(b, "th"));
     (state.locations || []).forEach((loc) => { if (zoneKey(loc.zone) === zoneKey(oldName)) loc.zone = newName; });
-    state.deletedZoneNames = [...new Set([...(state.deletedZoneNames || []).filter((item) => zoneKey(item) !== zoneKey(newName)), oldName])];
-    state.restoredZoneNames = [...new Set([...(state.restoredZoneNames || []).filter((item) => zoneKey(item) !== zoneKey(newName)), newName])];
+    recordZoneChange(state, oldName, "renamed");
+    state.zoneChanges[zoneKey(oldName)].renamedTo = newName;
+    recordZoneChange(state, newName, "active");
+    applyZoneState(state);
     save();
     return { ok: true, zone: newName };
   }
@@ -410,8 +450,8 @@
       if (zoneKey(loc.zone) === zoneKey(name)) loc.zone = "";
     });
     state.zones = (state.zones || []).filter((item) => zoneKey(item) !== zoneKey(name));
-    state.restoredZoneNames = (state.restoredZoneNames || []).filter((item) => zoneKey(item) !== zoneKey(name));
-    state.deletedZoneNames = [...new Set([...(state.deletedZoneNames || []).filter((item) => zoneKey(item) !== zoneKey(name)), name])];
+    recordZoneChange(state, name, "deleted");
+    applyZoneState(state);
     save();
     return { ok: true };
   }
@@ -538,7 +578,7 @@
           forms: Array.isArray(rs.forms) ? rs.forms : current.forms,
           locations: Array.isArray(rs.locations) ? rs.locations : current.locations,
           buildings: Array.isArray(rs.buildings) ? rs.buildings : current.buildings,
-          zones: Array.isArray(rs.zones) ? rs.zones : current.zones,
+          zones: [...(Array.isArray(rs.zones) ? rs.zones : []), ...(Array.isArray(current.zones) ? current.zones : [])],
           attendance: rs.attendance && typeof rs.attendance === "object" ? rs.attendance : current.attendance,
           // Evaluation rows are authoritative in public.evaluations. Ignore the
           // legacy copy embedded in SYSTEM_STATE_SYNC to prevent deleted rows returning.
@@ -547,11 +587,21 @@
             ? [...new Set([...(current.deletedEvaluationIds || []), ...rs.deletedEvaluationIds])]
             : (current.deletedEvaluationIds || []),
           deletedZoneNames: [...new Set([...(current.deletedZoneNames || []), ...(Array.isArray(rs.deletedZoneNames) ? rs.deletedZoneNames : [])].map(String))],
-          restoredZoneNames: [...new Set([...(current.restoredZoneNames || []), ...(Array.isArray(rs.restoredZoneNames) ? rs.restoredZoneNames : [])].map(String))]
+          restoredZoneNames: [...new Set([...(current.restoredZoneNames || []), ...(Array.isArray(rs.restoredZoneNames) ? rs.restoredZoneNames : [])].map(String))],
+          zoneChanges: { ...(rs.zoneChanges || {}), ...(current.zoneChanges || {}) }
         };
-        const restoredZones = new Set(db.restoredZoneNames.map(String));
-        const deletedZones = new Set(db.deletedZoneNames.map(String).filter((name) => !restoredZones.has(name)));
-        db.zones = [...new Set((db.zones || []).map(String))].filter((zone) => !deletedZones.has(zone));
+        // Resolve zone mutations by their latest timestamp, rather than allowing
+        // a historical restored-name marker to cancel a newer deletion.
+        const mergedChanges = {};
+        [rs.zoneChanges || {}, current.zoneChanges || {}].forEach((source) => {
+          Object.entries(source).forEach(([key, change]) => {
+            if (!change || !change.action) return;
+            const previous = mergedChanges[key];
+            if (!previous || String(change.updatedAt || "") >= String(previous.updatedAt || "")) mergedChanges[key] = change;
+          });
+        });
+        db.zoneChanges = mergedChanges;
+        applyZoneState(db);
 
         (db.locations || []).forEach((loc) => {
           const ids = normalizeLocationStaffIds(loc);

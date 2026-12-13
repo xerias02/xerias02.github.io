@@ -270,10 +270,10 @@
     const state = AppStore.getState();
     const searchVal = (document.getElementById("spotSearchInput").value || "").trim().toLowerCase();
 
-    const deletedZones = new Set((state.deletedZoneNames || []).map(String));
-    const liveZones = [...new Set((state.zones || []).filter(Boolean).map(String))]
-      .filter((zone) => !deletedZones.has(zone))
-      .sort((a, b) => a.localeCompare(b, "th"));
+    const liveZones = [...new Map((state.zones || []).filter(Boolean).map((zone) => {
+      const normalized = String(zone).normalize("NFKC").trim().replace(/\s+/g, " ");
+      return [normalized.toLocaleLowerCase(), normalized];
+    })).values()].sort((a, b) => a.localeCompare(b, "th"));
     const zones = ["ALL", ...liveZones];
     if (currentZoneFilter !== "ALL" && !liveZones.includes(currentZoneFilter)) currentZoneFilter = "ALL";
   const chipsWrap = document.getElementById("spotZoneFilterChips");
@@ -1319,7 +1319,10 @@
     const locationsWrap = document.getElementById("adminLocationsList");
     if (!wrap || !locationsWrap) return;
     const query = (document.getElementById("adminAreaSearch")?.value || "").trim().toLocaleLowerCase();
-    const zones = [...new Set((state.zones || []).filter(Boolean))].sort((a, b) => a.localeCompare(b, "th"));
+    const zones = [...new Map((state.zones || []).filter(Boolean).map((zone) => {
+      const normalized = String(zone).normalize("NFKC").trim().replace(/\s+/g, " ");
+      return [normalized.toLocaleLowerCase(), normalized];
+    })).values()].sort((a, b) => a.localeCompare(b, "th"));
     const filteredZones = zones.filter((zone) => {
       const items = (state.locations || []).filter((loc) => loc.zone === zone);
       return !query || zone.toLocaleLowerCase().includes(query) || items.some((loc) => [loc.name, loc.code, loc.building].some((v) => String(v || "").toLocaleLowerCase().includes(query)));

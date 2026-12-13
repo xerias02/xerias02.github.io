@@ -6,6 +6,26 @@ function normalizeSyncedZone(value) {
 }
 function syncedZoneKey(value) { return normalizeSyncedZone(value).toLocaleLowerCase(); }
 
+function mergeZoneChanges(remoteChanges, localChanges, legacyDeleted, legacyRestored) {
+  const merged = {};
+  const deleted = new Set((legacyDeleted || []).map(syncedZoneKey).filter(Boolean));
+  const restored = new Set((legacyRestored || []).map(syncedZoneKey).filter(Boolean));
+  [...(Object.entries(remoteChanges || {})), ...(Object.entries(localChanges || {}))].forEach(([key, change]) => {
+    if (!change || !change.action) return;
+    const normalizedKey = syncedZoneKey(change.name || key);
+    const previous = merged[normalizedKey];
+    if (!previous || String(change.updatedAt || "") >= String(previous.updatedAt || "")) merged[normalizedKey] = change;
+  });
+  new Set([...deleted, ...restored]).forEach((key) => {
+    if (!merged[key]) {
+      const name = (legacyDeleted || []).find((v) => syncedZoneKey(v) === key)
+        || (legacyRestored || []).find((v) => syncedZoneKey(v) === key) || key;
+      merged[key] = { name: normalizeSyncedZone(name), action: deleted.has(key) ? "deleted" : "active", updatedAt: "1970-01-01T00:00:00.000Z" };
+    }
+  });
+  return merged;
+}
+
 let systemStateSaveQueue = Promise.resolve();
 
 const sbClient = window.supabase
@@ -99,10 +119,8 @@ window.CloudSync = {
     const merged = { ...remote, ...local };
     const deletedKeys = ["deletedEvaluationIds", "deletedLocationIds", "deletedFormIds", "deletedStaffIds"];
     merged.deletedZoneNames = [...new Set([...(remote.deletedZoneNames || []), ...(local.deletedZoneNames || [])].map(normalizeSyncedZone).filter(Boolean))];
-    // Explicitly re-added/renamed zone names override stale deletion tombstones.
     merged.restoredZoneNames = [...new Set([...(remote.restoredZoneNames || []), ...(local.restoredZoneNames || [])].map(normalizeSyncedZone).filter(Boolean))];
-    const restoredZones = new Set(merged.restoredZoneNames.map(syncedZoneKey));
-    merged.deletedZoneNames = merged.deletedZoneNames.filter((name) => !restoredZones.has(syncedZoneKey(name)));
+    merged.zoneChanges = mergeZoneChanges(remote.zoneChanges, local.zoneChanges, merged.deletedZoneNames, merged.restoredZoneNames);
 
     deletedKeys.forEach((key) => {
       merged[key] = [...new Set([...(remote[key] || []), ...(local[key] || [])].map(String))];
@@ -128,8 +146,25 @@ window.CloudSync = {
         rawValues.map(normalizeSyncedZone).filter(Boolean).forEach((name) => {
           if (!byKey.has(syncedZoneKey(name))) byKey.set(syncedZoneKey(name), name);
         });
-        const deleted = new Set(merged.deletedZoneNames.map(syncedZoneKey));
-        merged[key] = [...byKey.entries()].filter(([key]) => !deleted.has(key) || restoredZones.has(key)).map(([, name]) => name);
+        const deleted = new Set(Object.entries(merged.zoneChanges)
+          .filter(([, change]) => change && change.action === "deleted")
+          .map(([zoneKey]) => zoneKey));
+        merged[key] = [...byKey.entries()].filter(([zoneKey]) => {
+          const change = merged.zoneChanges[zoneKey];
+          return !deleted.has(zoneKey) && (!change || change.action === "active");
+        }).map(([, name]) => name);
+        merged.deletedZoneNames = Object.entries(merged.zoneChanges)
+          .filter(([, change]) => change && change.action === "deleted")
+          .map(([, change]) => change.name);
+        merged.restoredZoneNames = Object.entries(merged.zoneChanges)
+          .filter(([, change]) => change && change.action === "active")
+          .map(([, change]) => change.name);
+        (merged.locations || []).forEach((location) => {
+          if (!location || !location.zone) return;
+          const change = merged.zoneChanges[syncedZoneKey(location.zone)];
+          if (change && change.action === "renamed" && change.renamedTo) location.zone = change.renamedTo;
+          else if (change && change.action === "deleted") location.zone = "";
+        });
       } else {
         merged[key] = [...new Set(rawValues)];
       }
