@@ -400,10 +400,6 @@
             <button type="button" id="toggleAddZoneFormBtn" class="btn-secondary"><i class="fa-solid fa-folder-plus"></i> เพิ่มประเภทพื้นที่</button>
           </div>
         </div>
-        <form id="addZoneForm" class="zone-add-form zone-add-form-collapsed" hidden>
-          <input type="text" id="newZoneNameInput" class="input-text" maxlength="60" placeholder="ชื่อประเภทพื้นที่ใหม่ เช่น ห้องเรียน" required>
-          <button type="submit" class="btn-primary"><i class="fa-solid fa-plus"></i> บันทึกประเภท</button>
-        </form>
         <section class="admin-data-section zone-manager-panel">
           <div class="admin-data-section-heading"><div><h3>ประเภทพื้นที่และจุดประเมิน</h3><p>ค้นหาได้ทั้งชื่อประเภทและชื่อจุดประเมิน กดหัวข้อเพื่อยุบหรือขยายรายการ</p></div></div>
           <div class="admin-search-row">
@@ -474,6 +470,40 @@
       </button>
     </div>
   </nav>
+
+  <!-- MODAL: เพิ่ม / แก้ไขประเภทพื้นที่ -->
+  <div id="zoneEditorModal" class="modal-backdrop" hidden>
+    <div class="modal-sheet admin-action-sheet">
+      <div class="modal-sheet-header">
+        <h3 id="zoneEditorTitle">เพิ่มประเภทพื้นที่</h3>
+        <button type="button" class="modal-close-btn" data-close-modal="zoneEditorModal" aria-label="ปิด"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form id="zoneEditorForm">
+        <input type="hidden" id="zoneEditorOldName">
+        <div class="field-group">
+          <label for="zoneEditorName">ชื่อประเภทพื้นที่ *</label>
+          <input type="text" id="zoneEditorName" class="input-text" maxlength="60" placeholder="เช่น ห้องน้ำ ห้องเรียน อาคาร" required>
+        </div>
+        <div class="modal-footer-btns">
+          <button type="button" class="btn-secondary" data-close-modal="zoneEditorModal">ยกเลิก</button>
+          <button type="submit" class="btn-primary"><i class="fa-solid fa-check"></i> บันทึกประเภท</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ยืนยันการเปลี่ยนแปลงและแจ้งผล -->
+  <div id="adminActionModal" class="modal-backdrop modal-backdrop-top" hidden>
+    <div class="modal-sheet confirm-dialog-sheet admin-action-sheet">
+      <div class="admin-action-icon" id="adminActionIcon"><i class="fa-solid fa-circle-question"></i></div>
+      <h3 id="adminActionTitle">ยืนยันการทำรายการ</h3>
+      <p id="adminActionMessage"></p>
+      <div class="modal-footer-btns admin-action-footer">
+        <button type="button" id="adminActionCancel" class="btn-secondary">ยกเลิก</button>
+        <button type="button" id="adminActionConfirm" class="btn-primary">ยืนยัน</button>
+      </div>
+    </div>
+  </div>
 
   <!-- MODAL 1: เพิ่ม / แก้ไข จุดสแกน QR และสมาชิกทีม -->
   <div id="locationModal" class="modal-backdrop" hidden>
