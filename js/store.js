@@ -48,6 +48,7 @@
     if (!Array.isArray(db.deletedLocationIds)) db.deletedLocationIds = [];
     if (!Array.isArray(db.deletedFormIds)) db.deletedFormIds = [];
     if (!Array.isArray(db.deletedStaffIds)) db.deletedStaffIds = [];
+    if (!Array.isArray(db.deletedZoneNames)) db.deletedZoneNames = [];
 
     (db.staff || []).forEach((staff) => {
       if (staff.phone === undefined) staff.phone = "";
@@ -88,8 +89,9 @@
       try {
         if (db && Array.isArray(db.evaluations)) {
           for (let i = db.evaluations.length - 1; i >= 1; i--) {
-            if (db.evaluations[i].photo) {
+            if (db.evaluations[i].photo || (Array.isArray(db.evaluations[i].photos) && db.evaluations[i].photos.length)) {
               db.evaluations[i].photo = "";
+              db.evaluations[i].photos = [];
             }
           }
           localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
@@ -98,6 +100,7 @@
         try {
           if (db && Array.isArray(db.evaluations) && db.evaluations[0]) {
             db.evaluations[0].photo = "";
+            db.evaluations[0].photos = [];
             localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
           }
         } catch (e3) {
@@ -305,7 +308,10 @@
     const state = getState();
     if (payload.id) state.deletedLocationIds = (state.deletedLocationIds || []).filter((id) => String(id) !== String(payload.id));
     if (payload.building && !state.buildings.includes(payload.building)) state.buildings.push(payload.building);
-    if (payload.zone && !state.zones.includes(payload.zone)) state.zones.push(payload.zone);
+    if (payload.zone) {
+      state.deletedZoneNames = (state.deletedZoneNames || []).filter((name) => name !== payload.zone);
+      if (!state.zones.includes(payload.zone)) state.zones.push(payload.zone);
+    }
 
     const normalizedStaffIds = Array.isArray(payload.staffIds)
       ? [...new Set(payload.staffIds.filter(Boolean))]
@@ -335,6 +341,19 @@
       });
     }
     save();
+  }
+
+  function deleteZone(zone) {
+    const state = getState();
+    const name = String(zone || "").trim();
+    if (!name) return { ok: false, message: "ไม่พบชื่อประเภทพื้นที่" };
+    if ((state.locations || []).some((loc) => loc.zone === name)) {
+      return { ok: false, message: "ประเภทนี้ยังมีจุดประเมินใช้งานอยู่ กรุณาแก้ไขหรือลบจุดประเมินก่อน" };
+    }
+    state.zones = (state.zones || []).filter((item) => item !== name);
+    state.deletedZoneNames = [...new Set([...(state.deletedZoneNames || []), name])];
+    save();
+    return { ok: true };
   }
 
   function deleteLocation(id) {
@@ -411,7 +430,8 @@
       avgScore: Number(evalRecord.avgScore.toFixed(2)),
       resolved: !needsFix,
       comment: evalRecord.comment || "",
-      photo: evalRecord.photo || "",
+      photo: evalRecord.photo || (Array.isArray(evalRecord.photos) ? evalRecord.photos[0] : "") || "",
+      photos: Array.isArray(evalRecord.photos) ? [...evalRecord.photos] : (evalRecord.photo ? [evalRecord.photo] : []),
       answers: evalRecord.answers
     };
     state.evaluations.unshift(record);
@@ -527,6 +547,7 @@
     deleteStaff,
     saveLocation,
     deleteLocation,
+    deleteZone,
     saveForm,
     deleteForm,
     addEvaluation,

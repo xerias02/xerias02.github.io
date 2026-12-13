@@ -91,6 +91,7 @@ window.CloudSync = {
     const local = localState && typeof localState === "object" ? localState : {};
     const merged = { ...remote, ...local };
     const deletedKeys = ["deletedEvaluationIds", "deletedLocationIds", "deletedFormIds", "deletedStaffIds"];
+    merged.deletedZoneNames = [...new Set([...(remote.deletedZoneNames || []), ...(local.deletedZoneNames || [])].map(String))];
 
     deletedKeys.forEach((key) => {
       merged[key] = [...new Set([...(remote[key] || []), ...(local[key] || [])].map(String))];
@@ -110,7 +111,8 @@ window.CloudSync = {
     });
 
     ["buildings", "zones"].forEach((key) => {
-      merged[key] = [...new Set([...(remote[key] || []), ...(local[key] || [])].filter(Boolean))];
+      const values = [...new Set([...(remote[key] || []), ...(local[key] || [])].filter(Boolean))];
+      merged[key] = key === "zones" ? values.filter((name) => !merged.deletedZoneNames.includes(String(name))) : values;
     });
 
     // Attendance is keyed by staff ID, then date. Merge at both levels.

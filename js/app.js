@@ -7,6 +7,7 @@
   let currentEvalLocationId = null;
   let currentAnswers = {};
   let currentEvalPhotoData = "";
+  let currentEvalPhotoDataList = [];
   let isCompressingEvalPhoto = false;
   let currentStaffPhotoData = "";
   let pendingResolveEvalId = null;
@@ -309,6 +310,8 @@
     currentEvalLocationId = loc.id;
     currentAnswers = {};
     currentEvalPhotoData = "";
+    currentEvalPhotoDataList = [];
+    document.getElementById("evalPhotoInput").value = "";
 
     document.getElementById("backToPickerBar").hidden = !showBackBtn;
     document.getElementById("evalLocCode").textContent = loc.code;
@@ -339,6 +342,7 @@
     document.getElementById("evalFormTitle").textContent = "แบบประเมินทีม: " + (form ? form.title : "-");
     document.getElementById("evalComment").value = "";
     document.getElementById("evalPhotoPreviewWrap").hidden = true;
+    document.getElementById("evalPhotoPreviewWrap").innerHTML = "";
     document.getElementById("evalValidationMsg").hidden = true;
 
     renderDynamicQuestions(form);
@@ -1115,10 +1119,10 @@
           : ""
       }
       ${
-        ev.photo
+        ((Array.isArray(ev.photos) && ev.photos.length) || ev.photo)
           ? `<div style="margin-top:12px;">
                <div style="font-size:13px;font-weight:600;margin-bottom:6px;">รูปภาพประกอบหน้างาน:</div>
-               <img src="${ev.photo}" alt="รูปหน้างาน" style="width:100%;max-height:240px;object-fit:cover;border-radius:12px;">
+               <div class="evaluation-photo-gallery">${(Array.isArray(ev.photos) && ev.photos.length ? ev.photos : [ev.photo]).filter(Boolean).map((src, i) => `<a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="รูปหน้างาน ${i + 1}"></a>`).join("")}</div>
              </div>`
           : ""
       }
@@ -1235,8 +1239,28 @@
   // ==========================================
   function renderManageView() {
     renderAdminLocations();
+    renderAdminZones();
     renderAdminForms();
     renderAdminStaff();
+  }
+
+  function renderAdminZones() {
+    const state = AppStore.getState();
+    const wrap = document.getElementById("adminZonesList");
+    if (!wrap) return;
+    const zones = [...new Set((state.zones || []).filter(Boolean))].sort((a, b) => a.localeCompare(b, "th"));
+    wrap.innerHTML = zones.length ? zones.map((zone) => {
+      const usedCount = (state.locations || []).filter((loc) => loc.zone === zone).length;
+      return `<div class="zone-admin-item"><span>${zone}<small>${usedCount ? `ใช้งานอยู่ ${usedCount} จุด` : "ยังไม่มีจุดประเมินใช้งาน"}</small></span><button type="button" class="btn-danger-sm btn-del-zone" data-zone="${encodeURIComponent(zone)}" ${usedCount ? "disabled title=\"ยังมีจุดประเมินใช้งานอยู่\"" : ""}><i class="fa-solid fa-trash"></i> ลบประเภท</button></div>`;
+    }).join("") : `<p class="field-hint">ยังไม่มีประเภทพื้นที่</p>`;
+    wrap.querySelectorAll(".btn-del-zone:not(:disabled)").forEach((btn) => btn.addEventListener("click", () => {
+      const zone = decodeURIComponent(btn.dataset.zone);
+      if (!confirm(`ยืนยันลบประเภท “${zone}” ใช่หรือไม่?`)) return;
+      const result = AppStore.deleteZone(zone);
+      if (result && result.ok) {
+        renderManageView(); renderSpotPicker(); showToast("ลบประเภทพื้นที่เรียบร้อยแล้ว");
+      } else showToast((result && result.message) || "ไม่สามารถลบประเภทนี้ได้");
+    }));
   }
 
   function renderAdminLocations() {
@@ -1536,6 +1560,21 @@
     });
   }
 
+  function renderEvalPhotoPreviews() {
+    const wrap = document.getElementById("evalPhotoPreviewWrap");
+    if (!wrap) return;
+    wrap.innerHTML = currentEvalPhotoDataList.map((src, index) => `
+      <div class="photo-preview-item"><img src="${src}" alt="ภาพประกอบ ${index + 1}">
+        <button type="button" class="btn-danger-sm remove-one-eval-photo" data-index="${index}" aria-label="ลบภาพที่ ${index + 1}"><i class="fa-solid fa-trash"></i> ลบ</button>
+      </div>`).join("");
+    wrap.hidden = currentEvalPhotoDataList.length === 0;
+    wrap.querySelectorAll(".remove-one-eval-photo").forEach((btn) => btn.addEventListener("click", () => {
+      currentEvalPhotoDataList.splice(Number(btn.dataset.index), 1);
+      currentEvalPhotoData = currentEvalPhotoDataList[0] || "";
+      renderEvalPhotoPreviews();
+    }));
+  }
+
   function openLocationModal(locId) {
     const state = AppStore.getState();
     const loc = locId ? AppStore.getLocationById(locId) : null;
@@ -1544,24 +1583,11 @@
     document.getElementById("locNameInput").value = loc ? loc.name : "";
 
     const buildingInput = document.getElementById("locBuildingSelect");
-    const buildingList = document.getElementById("buildingOptionsList");
-    buildingList.innerHTML = "";
-    [...new Set(state.buildings || [])].forEach((name) => {
-      const option = document.createElement("option");
-      option.value = name;
-      buildingList.appendChild(option);
-    });
     buildingInput.value = loc ? (loc.building || "") : "";
 
     const zoneInput = document.getElementById("locZoneInput");
-    const zoneList = document.getElementById("zoneOptionsList");
-    zoneList.innerHTML = "";
-    [...new Set(state.zones || [])].forEach((name) => {
-      const option = document.createElement("option");
-      option.value = name;
-      zoneList.appendChild(option);
-    });
     zoneInput.value = loc ? (loc.zone || "") : "";
+    document.getElementById("zoneSuggestList").hidden = true;
 
     const formSel = document.getElementById("locFormSelect");
     formSel.innerHTML = state.forms.map((f) => `<option value="${f.id}">${f.title}</option>`).join("");
@@ -1742,6 +1768,18 @@
 
     document.getElementById("spotSearchInput").addEventListener("input", renderSpotPicker);
     document.getElementById("locStaffSearchInput").addEventListener("input", renderLocStaffMultiList);
+    const zoneInput = document.getElementById("locZoneInput");
+    const zoneSuggest = document.getElementById("zoneSuggestList");
+    zoneInput.addEventListener("input", () => {
+      const q = zoneInput.value.trim().toLocaleLowerCase();
+      const zones = q ? [...new Set(AppStore.getState().zones || [])].filter((z) => z.toLocaleLowerCase().includes(q)) : [];
+      zoneSuggest.innerHTML = zones.map((z) => `<button type="button" class="autocomplete-option" data-zone="${z.replace(/\"/g, "&quot;")}">${z}</button>`).join("");
+      zoneSuggest.hidden = !zones.length;
+      zoneSuggest.querySelectorAll("button").forEach((btn) => btn.addEventListener("click", () => {
+        zoneInput.value = btn.dataset.zone; zoneSuggest.hidden = true;
+      }));
+    });
+    document.addEventListener("click", (event) => { if (!zoneSuggest.contains(event.target) && event.target !== zoneInput) zoneSuggest.hidden = true; });
 
     document.getElementById("backToPickerBtn").addEventListener("click", () => {
       renderSpotPicker();
@@ -1749,37 +1787,29 @@
     });
 
     document.getElementById("evalPhotoInput").addEventListener("change", async (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (!file) return;
+      const files = [...(e.target.files || [])];
+      if (!files.length) return;
       const submitBtn = document.querySelector('#dynamicEvalForm button[type="submit"]');
       isCompressingEvalPhoto = true;
-      if (submitBtn) {
-        submitBtn.disabled = true;
-        submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> กำลังเตรียมรูปภาพ...';
-      }
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> กำลังเตรียมรูปภาพ...'; }
       try {
-        const compressed = await compressImageFile(file, 640, 0.72);
-        if (compressed) {
-          currentEvalPhotoData = compressed;
-          document.getElementById("evalPhotoPreviewImg").src = currentEvalPhotoData;
-          document.getElementById("evalPhotoPreviewWrap").hidden = false;
-        } else {
-          currentEvalPhotoData = "";
-          showToast("ไม่สามารถโหลดรูปภาพนี้ได้ สามารถส่งประเมินต่อได้ทันที");
+        for (const file of files) {
+          if (!file.type.startsWith("image/")) continue;
+          const compressed = await compressImageFile(file, 640, 0.72);
+          if (compressed) currentEvalPhotoDataList.push(compressed);
         }
+        currentEvalPhotoData = currentEvalPhotoDataList[0] || "";
+        renderEvalPhotoPreviews();
+        if (!currentEvalPhotoDataList.length) showToast("ไม่สามารถโหลดรูปภาพที่เลือกได้");
       } finally {
         isCompressingEvalPhoto = false;
-        if (submitBtn) {
-          submitBtn.disabled = false;
-          submitBtn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> ส่งผลการประเมิน';
-        }
+        e.target.value = "";
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> ส่งผลการประเมิน'; }
       }
     });
 
-    document.getElementById("removeEvalPhotoBtn").addEventListener("click", () => {
-      currentEvalPhotoData = "";
-      document.getElementById("evalPhotoInput").value = "";
-      document.getElementById("evalPhotoPreviewWrap").hidden = true;
+    document.getElementById("removeEvalPhotoBtn")?.addEventListener("click", () => {
+      currentEvalPhotoDataList = []; currentEvalPhotoData = ""; renderEvalPhotoPreviews();
     });
 
     document.getElementById("dynamicEvalForm").addEventListener("submit", (e) => {
@@ -1840,7 +1870,8 @@
           formId: form ? form.id : "frm-general",
           avgScore,
           comment: (document.getElementById("evalComment").value || "").trim(),
-          photo: currentEvalPhotoData || "",
+          photo: currentEvalPhotoDataList[0] || currentEvalPhotoData || "",
+          photos: [...currentEvalPhotoDataList],
           answers
         });
 
