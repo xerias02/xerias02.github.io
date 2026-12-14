@@ -240,6 +240,35 @@
     return members && members.length ? members.map((m) => m.name).join(", ") : "ไม่ระบุ";
   }
 
+  function getLocationZoneLabel(loc, evaluation = null) {
+    const candidates = [
+      loc && loc.zone,
+      loc && loc.zoneName,
+      loc && loc.category,
+      loc && loc.categoryName,
+      loc && loc.areaType,
+      evaluation && evaluation.zone,
+      evaluation && evaluation.zoneName
+    ];
+    for (const value of candidates) {
+      const label = String(value == null ? "" : value).normalize("NFKC").trim().replace(/\s+/g, " ");
+      if (label) return label;
+    }
+
+    // Some older location records have the category stored as the location
+    // name while the zone field is empty. Match only an exact active category.
+    const locationName = String(loc && (loc.name || loc.title || loc.label) || "")
+      .normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+    if (locationName) {
+      const activeZones = (AppStore.getState().zones || []).filter(Boolean);
+      const matchedZone = activeZones.find((zone) =>
+        String(zone).normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase() === locationName
+      );
+      if (matchedZone) return String(matchedZone).normalize("NFKC").trim().replace(/\s+/g, " ");
+    }
+    return "-";
+  }
+
   function renderTeamAvatarsHtml(members, maxShow = 4) {
     if (!members || !members.length) {
       return `<div class="spot-staff-placeholder"><i class="fa-solid fa-users"></i></div>`;
@@ -1025,7 +1054,7 @@
         ev.location_name ||
         ev.areaName ||
         "พื้นที่ไม่ระบุ";
-      const locZone = (loc && loc.zone) || ev.zone || ev.buildingName || "-";
+      const locZone = getLocationZoneLabel(loc, ev);
       const isSelected = selectedEvalIds.has(ev.id);
       const rating = getRatingLabelByAvg(Number(ev.avgScore));
       return `
@@ -1199,7 +1228,7 @@
       ${repListText ? `<div class="replacement-eval-notice"><strong><i class="fa-solid fa-people-arrows-left-right"></i> มีการปฏิบัติหน้าที่แทน</strong><span>รายละเอียด: ${repListText}</span></div>` : ""}
 
       <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px;margin-bottom:14px;font-size:13.5px;">
-        <div style="margin-bottom:4px;"><strong>จุดพื้นที่:</strong> ${loc ? `${loc.code} · ${loc.name} (${loc.zone})` : "-"}</div>
+        <div style="margin-bottom:4px;"><strong>จุดพื้นที่:</strong> ${loc ? `${loc.code} · ${loc.name} (${getLocationZoneLabel(loc, ev)})` : "-"}</div>
         <div style="margin-bottom:4px;"><strong>วันที่และเวลาประเมิน:</strong> ${formatThaiDateTime(ev.timestamp)}</div>
         <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
           <strong>คะแนนเฉลี่ยทีม:</strong>
@@ -1744,7 +1773,7 @@
         "วันที่-เวลา": formatThaiDateTime(ev.timestamp),
         "รหัสจุด": loc ? loc.code : "-",
         "ชื่อพื้นที่": loc ? loc.name : "-",
-        "โซน": loc ? loc.zone : "-",
+        "โซน": getLocationZoneLabel(loc, ev),
         "ทีมแม่บ้านผู้รับผิดชอบ": formatTeamNames(members),
         "จำนวนสมาชิกในทีม": members.length || 0,
         "คะแนนเฉลี่ยทีม": Number(ev.avgScore).toFixed(2),
