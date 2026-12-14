@@ -1087,6 +1087,51 @@
     document.getElementById("exportSelectedExcelBtn").disabled = selectedEvalIds.size === 0;
   }
 
+  // Full-size viewer for photos attached to historical evaluations.
+  function openEvaluationPhotoLightbox(source, altText = "รูปภาพประกอบการประเมิน") {
+    if (!source) return;
+
+    const existing = document.getElementById("evaluationPhotoLightbox");
+    if (existing) existing.remove();
+
+    const overlay = document.createElement("div");
+    overlay.id = "evaluationPhotoLightbox";
+    overlay.className = "evaluation-photo-lightbox";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", "ดูรูปภาพขนาดเต็ม");
+
+    const closeButton = document.createElement("button");
+    closeButton.type = "button";
+    closeButton.className = "evaluation-photo-lightbox-close";
+    closeButton.setAttribute("aria-label", "ปิดรูปภาพ");
+    closeButton.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+
+    const image = document.createElement("img");
+    image.className = "evaluation-photo-lightbox-image";
+    image.alt = altText;
+    image.src = source;
+
+    overlay.append(closeButton, image);
+    document.body.appendChild(overlay);
+
+    const close = () => {
+      document.removeEventListener("keydown", onKeyDown);
+      overlay.remove();
+    };
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") close();
+    };
+
+    closeButton.addEventListener("click", close);
+    overlay.addEventListener("click", (event) => {
+      if (event.target === overlay) close();
+    });
+    image.addEventListener("click", (event) => event.stopPropagation());
+    document.addEventListener("keydown", onKeyDown);
+    closeButton.focus();
+  }
+
   // ==========================================
   // MODAL 5: EVALUATION DETAIL WITH TEAM SNAPSHOT
   // ==========================================
@@ -1179,11 +1224,18 @@
         ((Array.isArray(ev.photos) && ev.photos.length) || ev.photo)
           ? `<div style="margin-top:12px;">
                <div style="font-size:13px;font-weight:600;margin-bottom:6px;">รูปภาพประกอบหน้างาน:</div>
-               <div class="evaluation-photo-gallery">${(Array.isArray(ev.photos) && ev.photos.length ? ev.photos : [ev.photo]).filter(Boolean).map((src, i) => `<a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="รูปหน้างาน ${i + 1}"></a>`).join("")}</div>
+               <div class="evaluation-photo-gallery">${(Array.isArray(ev.photos) && ev.photos.length ? ev.photos : [ev.photo]).filter(Boolean).map((src, i) => `<button type="button" class="evaluation-photo-open" aria-label="ดูรูปหน้างานภาพที่ ${i + 1}"><img src="${src}" alt="รูปหน้างาน ${i + 1}"></button>`).join("")}</div>
              </div>`
           : ""
       }
     `;
+
+    document.querySelectorAll("#evalDetailBody .evaluation-photo-open").forEach((button) => {
+      button.addEventListener("click", () => {
+        const image = button.querySelector("img");
+        if (image) openEvaluationPhotoLightbox(image.currentSrc || image.src, image.alt);
+      });
+    });
 
     document.getElementById("evalDetailModal").hidden = false;
   }
