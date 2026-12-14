@@ -368,7 +368,7 @@
     currentEvalPhotoData = "";
     currentEvalPhotoDataList = [];
     document.getElementById("evalPhotoInput").value = "";
-    document.getElementById("evalPhotoCameraInput").value = "";
+    // The old hidden camera file input was removed; camera capture now uses getUserMedia.
 
     document.getElementById("backToPickerBar").hidden = !showBackBtn;
     document.getElementById("evalLocCode").textContent = loc.code;
