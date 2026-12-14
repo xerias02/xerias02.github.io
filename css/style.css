@@ -2347,3 +2347,76 @@ body.qr-guest-mode #bottomNavBar.hidden {
 }
 .eval-camera-capture { background: #0f766e; color: #fff; }
 .eval-camera-cancel { background: #e2e8f0; color: #172033; }
+
+/* Full-size viewer for historical evaluation photos */
+.evaluation-photo-open {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  cursor: zoom-in;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+.evaluation-photo-open img {
+  transition: transform .18s ease, opacity .18s ease;
+}
+.evaluation-photo-open:hover img {
+  transform: scale(1.035);
+}
+.evaluation-photo-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 20000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 56px 18px 24px;
+  background: rgba(2, 6, 23, .94);
+  overscroll-behavior: contain;
+}
+.evaluation-photo-lightbox-image {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 84px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 8px;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, .35);
+  cursor: default;
+}
+.evaluation-photo-lightbox-close {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid rgba(255,255,255,.35);
+  border-radius: 50%;
+  color: #fff;
+  background: rgba(15, 23, 42, .72);
+  font-size: 21px;
+  cursor: pointer;
+}
+.evaluation-photo-lightbox-close:focus-visible,
+.evaluation-photo-open:focus-visible {
+  outline: 3px solid #14b8a6;
+  outline-offset: 3px;
+}
+@media (max-width: 600px) {
+  .evaluation-photo-lightbox {
+    padding: 58px 8px max(12px, env(safe-area-inset-bottom));
+  }
+  .evaluation-photo-lightbox-image {
+    max-width: 100%;
+    max-height: calc(100dvh - 82px);
+    border-radius: 4px;
+  }
+}
