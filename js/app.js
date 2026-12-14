@@ -1009,30 +1009,6 @@
     });
   });
 }
-  // Resolve the category label consistently for historical details and exports.
-  // This is display-only: it does not modify locations, assignments, or stored records.
-  function resolveEvaluationZone(ev, loc) {
-    const state = AppStore.getState();
-    const clean = (value) => String(value == null ? "" : value).normalize("NFKC").trim().replace(/\s+/g, " ");
-    const direct = [
-      loc && loc.zone,
-      ev && ev.zone,
-      ev && ev.zoneName,
-      ev && ev.areaType
-    ].map(clean).find(Boolean);
-    if (direct) return direct;
-
-    const knownZones = new Set((state.zones || []).map(clean).filter(Boolean).map((value) => value.toLocaleLowerCase()));
-    const locationNames = [
-      loc && loc.name,
-      ev && ev.locationName,
-      ev && ev.location_name,
-      ev && ev.areaName
-    ].map(clean).filter(Boolean);
-    const exactCategory = locationNames.find((name) => knownZones.has(name.toLocaleLowerCase()));
-    return exactCategory || "-";
-  }
-
   function renderHistoryCards(list) {
     const wrap = document.getElementById("historyCardsList");
     if (!list.length) {
@@ -1049,7 +1025,7 @@
         ev.location_name ||
         ev.areaName ||
         "พื้นที่ไม่ระบุ";
-      const locZone = resolveEvaluationZone(ev, loc);
+      const locZone = (loc && loc.zone) || ev.zone || ev.buildingName || "-";
       const isSelected = selectedEvalIds.has(ev.id);
       const rating = getRatingLabelByAvg(Number(ev.avgScore));
       return `
@@ -1223,7 +1199,7 @@
       ${repListText ? `<div class="replacement-eval-notice"><strong><i class="fa-solid fa-people-arrows-left-right"></i> มีการปฏิบัติหน้าที่แทน</strong><span>รายละเอียด: ${repListText}</span></div>` : ""}
 
       <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px;margin-bottom:14px;font-size:13.5px;">
-        <div style="margin-bottom:4px;"><strong>จุดพื้นที่:</strong> ${loc ? `${loc.code} · ${loc.name} (${resolveEvaluationZone(ev, loc)})` : "-"}</div>
+        <div style="margin-bottom:4px;"><strong>จุดพื้นที่:</strong> ${loc ? `${loc.code} · ${loc.name} (${loc.zone})` : "-"}</div>
         <div style="margin-bottom:4px;"><strong>วันที่และเวลาประเมิน:</strong> ${formatThaiDateTime(ev.timestamp)}</div>
         <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
           <strong>คะแนนเฉลี่ยทีม:</strong>
@@ -1768,7 +1744,7 @@
         "วันที่-เวลา": formatThaiDateTime(ev.timestamp),
         "รหัสจุด": loc ? loc.code : "-",
         "ชื่อพื้นที่": loc ? loc.name : "-",
-        "โซน": resolveEvaluationZone(ev, loc),
+        "โซน": loc ? loc.zone : "-",
         "ทีมแม่บ้านผู้รับผิดชอบ": formatTeamNames(members),
         "จำนวนสมาชิกในทีม": members.length || 0,
         "คะแนนเฉลี่ยทีม": Number(ev.avgScore).toFixed(2),
@@ -1809,49 +1785,6 @@
 
     const params = new URLSearchParams(window.location.search);
     const rawQrLoc = (params.get("loc") || params.get("location") || params.get("spot") || "").trim();
-    const matchedQrLoc = rawQrLoc
-      ? AppStore.getState().locations.find(
-          (l) => l.id.toLowerCase() === rawQrLoc.toLowerCase() || l.code.toLowerCase() === rawQrLoc.toLowerCase()
-        )
-      : null;
-
-   if (matchedQrLoc) {
-  isQrGuestMode = true;
-  isAdminUnlocked = false;
-  const bottomNav = document.getElementById("bottomNavBar");
-  document.body.classList.add("qr-guest-mode");
-  if (bottomNav) {
-    bottomNav.classList.add("hidden");
-    bottomNav.hidden = true;
-    bottomNav.style.display = "none";
-  }
-  document.querySelectorAll('.bottom-nav-btn[data-nav-target="reports"], .bottom-nav-btn[data-nav-target="manage"]').forEach((el) => { el.hidden = true; });
-  document.querySelectorAll(".btn-back, .back-btn, #testModeBadge, .test-mode-badge").forEach((el) => {
-    el.classList.add("hidden");
-    el.style.display = "none";
-  });
-  updateHeaderRoleUI();
-  openEvaluateForLocation(matchedQrLoc.id, false);
-} else {
-  isQrGuestMode = false;
-  document.body.classList.remove("qr-guest-mode");
-  document.querySelectorAll(".bottom-nav-btn").forEach((el) => { el.hidden = false; });
-  const bottomNav = document.getElementById("bottomNavBar");
-  if (bottomNav) {
-    bottomNav.classList.remove("hidden");
-    bottomNav.hidden = false;
-    bottomNav.style.display = "";
-  }
-  document.querySelectorAll(".btn-back, .back-btn, #testModeBadge, .test-mode-badge").forEach((el) => {
-    el.classList.remove("hidden");
-    el.style.display = "";
-  });
-  updateHeaderRoleUI();
-  updateNeedsFixBanner();
-  renderSpotPicker();
-  switchView("spotPickerView");
-}
-
 
     if (window.AppStore && typeof window.AppStore.syncFromCloud === "function") {
       try {
@@ -1861,6 +1794,85 @@
         console.warn("Initial cloud sync skipped:", syncErr);
       }
     }
+
+    // Resolve QR only after the first Cloud sync; otherwise locations may not be loaded yet.
+    const enableQrGuestMode = (location) => {
+      isQrGuestMode = true;
+      isAdminUnlocked = false;
+      document.body.classList.add("qr-guest-mode");
+      const bottomNav = document.getElementById("bottomNavBar");
+      if (bottomNav) {
+        bottomNav.classList.add("hidden");
+        bottomNav.hidden = true;
+        bottomNav.style.display = "none";
+      }
+      document.querySelectorAll(".bottom-nav-btn").forEach((el) => {
+        el.hidden = true;
+        el.disabled = true;
+      });
+      document.querySelectorAll(".btn-back, .back-btn, #testModeBadge, .test-mode-badge").forEach((el) => {
+        el.classList.add("hidden");
+        el.style.display = "none";
+      });
+      updateHeaderRoleUI();
+      openEvaluateForLocation(location.id, false);
+    };
+
+    if (rawQrLoc) {
+      const normalizedQrLoc = rawQrLoc.toLowerCase();
+      const matchedQrLoc = AppStore.getState().locations.find((loc) =>
+        String(loc.id || "").toLowerCase() === normalizedQrLoc ||
+        String(loc.code || "").toLowerCase() === normalizedQrLoc
+      );
+      if (matchedQrLoc) {
+        enableQrGuestMode(matchedQrLoc);
+      } else {
+        // Invalid QR remains a restricted guest session; never expose admin navigation.
+        isQrGuestMode = true;
+        isAdminUnlocked = false;
+        document.body.classList.add("qr-guest-mode");
+        const bottomNav = document.getElementById("bottomNavBar");
+        if (bottomNav) { bottomNav.hidden = true; bottomNav.style.display = "none"; }
+        document.querySelectorAll(".bottom-nav-btn").forEach((el) => {
+          el.hidden = true;
+          el.disabled = true;
+        });
+        updateHeaderRoleUI();
+        renderSpotPicker();
+        const picker = document.getElementById("spotPickerView");
+        if (picker && !picker.querySelector(".qr-invalid-notice")) {
+          const notice = document.createElement("div");
+          notice.className = "qr-invalid-notice";
+          notice.style.cssText = "padding:12px 14px;margin:12px 0;border-radius:12px;background:#fff7ed;color:#9a3412;font-weight:600";
+          notice.textContent = "ไม่พบจุดประเมินจาก QR Code นี้ กรุณาสแกน QR Code ของจุดประเมินอีกครั้ง";
+          picker.prepend(notice);
+        }
+        switchView("spotPickerView");
+      }
+    } else {
+      isQrGuestMode = false;
+      document.body.classList.remove("qr-guest-mode");
+      document.querySelectorAll(".bottom-nav-btn").forEach((el) => {
+        el.hidden = false;
+        el.disabled = false;
+      });
+      const bottomNav = document.getElementById("bottomNavBar");
+      if (bottomNav) {
+        bottomNav.classList.remove("hidden");
+        bottomNav.hidden = false;
+        bottomNav.style.display = "";
+      }
+      document.querySelectorAll(".btn-back, .back-btn, #testModeBadge, .test-mode-badge").forEach((el) => {
+        el.classList.remove("hidden");
+        el.style.display = "";
+      });
+      updateHeaderRoleUI();
+      updateNeedsFixBanner();
+      renderSpotPicker();
+      switchView("spotPickerView");
+    }
+    setActiveBottomNav("evaluate");
+    window.scrollTo(0, 0);
 
     if (window.CloudSync && typeof window.CloudSync.subscribeChanges === "function") {
       window.CloudSync.subscribeChanges(async () => {
@@ -2135,7 +2147,7 @@
           bottomNav.hidden = true;
           bottomNav.style.display = "none";
         }
-        document.querySelectorAll('.bottom-nav-btn[data-nav-target="reports"], .bottom-nav-btn[data-nav-target="manage"]').forEach((el) => { el.hidden = true; });
+        document.querySelectorAll(".bottom-nav-btn").forEach((el) => { el.hidden = true; el.disabled = true; });
       } else {
         document.getElementById("bottomNavBar").classList.remove("hidden");
         document.getElementById("bottomNavBar").hidden = false;
@@ -2156,6 +2168,7 @@
 
     document.querySelectorAll(".bottom-nav-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
+        if (isQrGuestMode) return;
         const target = btn.dataset.navTarget;
         if (target === "evaluate") {
           setActiveBottomNav("evaluate");
