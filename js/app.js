@@ -1828,8 +1828,10 @@
       switchView("spotPickerView");
     });
 
-    const processEvalPhotoFiles = async (fileInput) => {
-      const files = [...(fileInput.files || [])];
+    const processEvalPhotoFiles = async (fileInputOrFiles) => {
+      const files = Array.isArray(fileInputOrFiles)
+        ? fileInputOrFiles
+        : [...(fileInputOrFiles.files || [])];
       if (!files.length) return;
       const submitBtn = document.querySelector('#dynamicEvalForm button[type="submit"]');
       isCompressingEvalPhoto = true;
@@ -1848,15 +1850,75 @@
         showToast("ไม่สามารถเตรียมรูปภาพได้ กรุณาลองอีกครั้ง");
       } finally {
         isCompressingEvalPhoto = false;
-        fileInput.value = "";
+        if (!Array.isArray(fileInputOrFiles)) fileInputOrFiles.value = "";
         if (submitBtn) { submitBtn.disabled = false; submitBtn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> ส่งผลการประเมิน'; }
       }
     };
 
     document.getElementById("evalPhotoInput").addEventListener("change", (e) => processEvalPhotoFiles(e.target));
-    document.getElementById("evalPhotoCameraInput").addEventListener("change", (e) => processEvalPhotoFiles(e.target));
     document.getElementById("chooseEvalPhotoBtn").addEventListener("click", () => document.getElementById("evalPhotoInput").click());
-    document.getElementById("takeEvalPhotoBtn").addEventListener("click", () => document.getElementById("evalPhotoCameraInput").click());
+
+    // Open the live device camera for the "ถ่ายภาพ" action instead of the gallery picker.
+    const evalCameraModal = document.getElementById("evalCameraModal");
+    const evalCameraVideo = document.getElementById("evalCameraVideo");
+    let evalCameraStream = null;
+
+    const stopEvalCamera = () => {
+      if (evalCameraStream) {
+        evalCameraStream.getTracks().forEach((track) => track.stop());
+        evalCameraStream = null;
+      }
+      if (evalCameraVideo) evalCameraVideo.srcObject = null;
+      if (evalCameraModal) evalCameraModal.hidden = true;
+    };
+
+    const openEvalCamera = async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast("อุปกรณ์หรือเบราว์เซอร์นี้ไม่รองรับการเปิดกล้อง กรุณาใช้ HTTPS และเบราว์เซอร์รุ่นล่าสุด");
+        return;
+      }
+      try {
+        evalCameraModal.hidden = false;
+        document.getElementById("evalCameraMessage").textContent = "กำลังเปิดกล้อง...";
+        evalCameraStream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: "environment" } }
+        });
+        evalCameraVideo.srcObject = evalCameraStream;
+        await evalCameraVideo.play();
+        document.getElementById("evalCameraMessage").textContent = "จัดภาพให้อยู่ในกรอบ แล้วกดถ่ายภาพ";
+      } catch (error) {
+        console.error("Opening evaluation camera failed:", error);
+        stopEvalCamera();
+        showToast("เปิดกล้องไม่สำเร็จ กรุณาอนุญาตการใช้กล้องในการตั้งค่าเบราว์เซอร์ แล้วลองอีกครั้ง");
+      }
+    };
+
+    document.getElementById("takeEvalPhotoBtn").addEventListener("click", openEvalCamera);
+    document.getElementById("closeEvalCameraBtn").addEventListener("click", stopEvalCamera);
+    document.getElementById("cancelEvalCameraBtn").addEventListener("click", stopEvalCamera);
+    evalCameraModal.addEventListener("click", (event) => {
+      if (event.target === evalCameraModal) stopEvalCamera();
+    });
+
+    document.getElementById("captureEvalPhotoBtn").addEventListener("click", async () => {
+      if (!evalCameraStream || !evalCameraVideo.videoWidth) {
+        showToast("กล้องยังไม่พร้อม กรุณารอสักครู่");
+        return;
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = evalCameraVideo.videoWidth;
+      canvas.height = evalCameraVideo.videoHeight;
+      canvas.getContext("2d").drawImage(evalCameraVideo, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+      if (!blob) {
+        showToast("ถ่ายภาพไม่สำเร็จ กรุณาลองอีกครั้ง");
+        return;
+      }
+      const photoFile = new File([blob], `evaluation-${Date.now()}.jpg`, { type: "image/jpeg" });
+      stopEvalCamera();
+      await processEvalPhotoFiles([photoFile]);
+    });
 
     document.getElementById("removeEvalPhotoBtn")?.addEventListener("click", () => {
       currentEvalPhotoDataList = []; currentEvalPhotoData = ""; renderEvalPhotoPreviews();
