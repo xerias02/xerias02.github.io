@@ -124,7 +124,6 @@
                 <i class="fa-solid fa-images"></i><span>เลือกจากอุปกรณ์</span>
               </button>
             </div>
-            <input type="file" id="evalPhotoCameraInput" accept="image/*" capture="environment" class="photo-file-input" tabindex="-1" aria-hidden="true">
             <input type="file" id="evalPhotoInput" accept="image/*" multiple class="photo-file-input" tabindex="-1" aria-hidden="true">
             <small class="field-hint">เลือกภาพได้หลายภาพพร้อมกัน หรือถ่ายภาพเพิ่มทีละภาพได้</small>
             <div id="evalPhotoPreviewWrap" class="photo-preview-grid" hidden></div>
@@ -754,5 +753,21 @@
   <script src="js/seed-data.js"></script>
   <script src="js/store.js"></script>
   <script src="js/app.js"></script>
+
+  <section id="evalCameraModal" class="eval-camera-modal" hidden aria-label="ถ่ายภาพประกอบการประเมิน">
+    <div class="eval-camera-panel">
+      <div class="eval-camera-header">
+        <strong>ถ่ายภาพประกอบ</strong>
+        <button type="button" id="closeEvalCameraBtn" class="eval-camera-close" aria-label="ปิดกล้อง">✕</button>
+      </div>
+      <video id="evalCameraVideo" autoplay playsinline muted></video>
+      <p id="evalCameraMessage" class="eval-camera-message">จัดภาพให้อยู่ในกรอบ แล้วกดถ่ายภาพ</p>
+      <div class="eval-camera-actions">
+        <button type="button" id="captureEvalPhotoBtn" class="eval-camera-capture">ถ่ายภาพ</button>
+        <button type="button" id="cancelEvalCameraBtn" class="eval-camera-cancel">ยกเลิก</button>
+      </div>
+    </div>
+  </section>
+
 </body>
 </html>
