@@ -7,6 +7,101 @@
 
   let db = null;
 
+  // Original demo maid records shipped in seed-data.js. Keep this registry only
+  // for one-way migration of old local/cloud snapshots; never use it to seed UI data.
+  const LEGACY_SEED_STAFF = {
+    "stf-1": { name: "คุณสมศรี รักงาน", photo: "assets/maids/maid-01.jpg" },
+    "stf-2": { name: "คุณนภา สะอาดตา", photo: "assets/maids/maid-02.jpg" },
+    "stf-3": { name: "คุณมาลี ใจดี", photo: "assets/maids/maid-03.jpg" },
+    "stf-4": { name: "คุณวิไล เพียรทำ", photo: "assets/maids/maid-04.jpg" },
+    "stf-5": { name: "คุณอรทัย ไวงาน", photo: "assets/maids/maid-05.jpg" },
+    "stf-6": { name: "คุณดวงใจ ใส่ใจ", photo: "assets/maids/maid-06.jpg" },
+    "stf-7": { name: "คุณรัตนา เนี้ยบทุกจุด", photo: "assets/maids/maid-07.jpg" },
+    "stf-8": { name: "คุณกัญญา พร้อมลุย", photo: "assets/maids/maid-08.jpg" }
+  };
+
+  function normalizeStaffName(value) {
+    return String(value == null ? "" : value).normalize("NFKC").trim().replace(/\s+/g, " ");
+  }
+
+  function cleanLegacySeedStaff(state) {
+    if (!state || typeof state !== "object") return false;
+    if (!Array.isArray(state.staff)) state.staff = [];
+    if (!Array.isArray(state.deletedStaffIds)) state.deletedStaffIds = [];
+    let changed = false;
+    const deleted = new Set(state.deletedStaffIds.map(String));
+    const kept = [];
+
+    state.staff.forEach((person) => {
+      if (!person || !person.id) { if (person) kept.push(person); return; }
+      const id = String(person.id);
+      if (deleted.has(id)) { changed = true; return; }
+      const legacy = LEGACY_SEED_STAFF[id];
+      if (!legacy) { kept.push(person); return; }
+      // An untouched sample name is demo data: tombstone it so old Cloud snapshots
+      // and other devices cannot reintroduce it after this migration.
+      if (normalizeStaffName(person.name) === normalizeStaffName(legacy.name)) {
+        deleted.add(id);
+        changed = true;
+        return;
+      }
+      // A renamed record is a real user edit: retain its ID, name, notes and
+      // assignments, but clear the bundled demo portrait if it is still attached.
+      if (String(person.photo || "").split(/[?#]/)[0] === legacy.photo) {
+        person.photo = "";
+        changed = true;
+      }
+      kept.push(person);
+    });
+
+    if (kept.length !== state.staff.length) changed = true;
+    state.staff = kept;
+    const nextDeleted = [...deleted];
+    if (JSON.stringify(nextDeleted) !== JSON.stringify(state.deletedStaffIds.map(String))) changed = true;
+    state.deletedStaffIds = nextDeleted;
+
+    const deletedSet = new Set(nextDeleted);
+    (state.locations || []).forEach((loc) => {
+      if (!loc) return;
+      const oldIds = normalizeLocationStaffIds(loc).map(String);
+      const nextIds = oldIds.filter((id) => !deletedSet.has(id));
+      if (JSON.stringify(oldIds) !== JSON.stringify(nextIds)) changed = true;
+      loc.staffIds = nextIds;
+      loc.staffId = nextIds[0] || "";
+    });
+
+    // Remove demo identities from cached historical team snapshots as well.
+    // Real snapshots for renamed/current staff remain and are resolved from live data in app.js.
+    (state.evaluations || []).forEach((ev) => {
+      if (!ev) return;
+      const beforeIds = Array.isArray(ev.teamStaffIds) ? ev.teamStaffIds.map(String) : [];
+      const afterIds = beforeIds.filter((id) => !deletedSet.has(id));
+      if (JSON.stringify(beforeIds) !== JSON.stringify(afterIds)) changed = true;
+      if (Array.isArray(ev.teamStaffIds)) ev.teamStaffIds = afterIds;
+      if (ev.staffId && deletedSet.has(String(ev.staffId))) { ev.staffId = ""; changed = true; }
+      if (Array.isArray(ev.teamSnapshot)) {
+        const before = ev.teamSnapshot.length;
+        ev.teamSnapshot = ev.teamSnapshot.filter((snap) => {
+          if (!snap) return false;
+          const sid = String(snap.id || snap.staffId || snap.staff_id || snap.maidId || "");
+          if (sid && deletedSet.has(sid)) return false;
+          const legacyById = LEGACY_SEED_STAFF[sid];
+          const name = normalizeStaffName(snap.name || snap.staffName || snap.staff_name || snap.fullName || "");
+          const isUntouchedDemo = legacyById && name === normalizeStaffName(legacyById.name);
+          const isOrphanDemoName = !sid && Object.values(LEGACY_SEED_STAFF).some((item) => name === normalizeStaffName(item.name));
+          if (isUntouchedDemo || isOrphanDemoName) return false;
+          if (legacyById && String(snap.photo || snap.avatar || "").split(/[?#]/)[0] === legacyById.photo) {
+            snap.photo = "";
+            if (snap.avatar) snap.avatar = "";
+          }
+          return true;
+        });
+        if (ev.teamSnapshot.length !== before) changed = true;
+      }
+    });
+    return changed;
+  }
+
   function normalizeZoneName(value) {
     return String(value == null ? "" : value).normalize("NFKC").trim().replace(/\s+/g, " ");
   }
@@ -124,6 +219,14 @@
       loc.staffId = ids[0] || "";
     });
 
+    if (cleanLegacySeedStaff(db)) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(db)); }
+      catch (e) { console.warn("Could not persist legacy maid cleanup locally:", e); }
+      // Push after the current call stack so AppStore is fully initialized.
+      Promise.resolve().then(() => pushSystemStateToCloud()).then((result) => {
+        if (!result || result.ok !== true) console.warn("Legacy maid cleanup is saved locally; Cloud confirmation is pending.", result && result.error);
+      });
+    }
     return db;
   }
 
@@ -568,13 +671,20 @@
     ]);
 
     isApplyingRemoteState = true;
+    let legacyStaffCleanupNeeded = false;
     try {
       if (remoteStatePack && remoteStatePack.state && typeof remoteStatePack.state === "object") {
         const rs = remoteStatePack.state;
+        const mergedDeletedStaffIds = [...new Set([...(current.deletedStaffIds || []), ...(Array.isArray(rs.deletedStaffIds) ? rs.deletedStaffIds : [])].map(String))];
+        const mergedStaffById = new Map();
+        (Array.isArray(rs.staff) ? rs.staff : []).forEach((person) => { if (person && person.id) mergedStaffById.set(String(person.id), person); });
+        (Array.isArray(current.staff) ? current.staff : []).forEach((person) => { if (person && person.id) mergedStaffById.set(String(person.id), person); });
+        const deletedStaffSet = new Set(mergedDeletedStaffIds);
         db = {
           ...cloneSeed(),
           ...rs,
-          staff: Array.isArray(rs.staff) ? rs.staff : current.staff,
+          staff: [...mergedStaffById.values()].filter((person) => !deletedStaffSet.has(String(person.id))),
+          deletedStaffIds: mergedDeletedStaffIds,
           forms: Array.isArray(rs.forms) ? rs.forms : current.forms,
           locations: Array.isArray(rs.locations) ? rs.locations : current.locations,
           buildings: Array.isArray(rs.buildings) ? rs.buildings : current.buildings,
@@ -620,6 +730,10 @@
           .sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
       }
 
+      // Apply one-way legacy maid migration after merging Cloud + local state.
+      // Tombstones are unioned, so a deleted demo record cannot be restored by an old device.
+      legacyStaffCleanupNeeded = cleanLegacySeedStaff(db);
+
       // Resolve historical location IDs against the shared location directory.
       const locationsById = new Map((db.locations || []).map((loc) => [String(loc.id), loc]));
       (db.evaluations || []).forEach((ev) => {
@@ -641,6 +755,12 @@
       isApplyingRemoteState = false;
     }
 
+    if (legacyStaffCleanupNeeded) {
+      const cleanupResult = await pushSystemStateToCloud();
+      if (!cleanupResult || cleanupResult.ok !== true) {
+        console.warn("Legacy maid cleanup is local; Cloud persistence needs verification.", cleanupResult && cleanupResult.error);
+      }
+    }
     return db.evaluations;
   }
 

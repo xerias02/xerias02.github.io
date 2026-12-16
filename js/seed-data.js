@@ -1,56 +1,7 @@
 window.SEED_DATA = {
   buildings: ["Building A", "Building B", "Building C", "Building D"],
   zones: ["โถงต้อนรับ", "ห้องน้ำ", "ห้องเรียน", "ทางเดิน", "โรงอาหาร", "สำนักงาน", "พื้นที่ส่วนกลาง"],
-  staff: [
-    {
-      id: "stf-1",
-      name: "คุณสมศรี รักงาน",
-      note: "กะเช้า (07:00–16:00) · โซนล็อบบี้และโถงรับแขก",
-      photo: "assets/maids/maid-01.jpg"
-    },
-    {
-      id: "stf-2",
-      name: "คุณนภา สะอาดตา",
-      note: "กะเช้า (07:00–16:00) · อาคารเรียน 1 ชั้น 1–2",
-      photo: "assets/maids/maid-02.jpg"
-    },
-    {
-      id: "stf-3",
-      name: "คุณมาลี ใจดี",
-      note: "กะบ่าย (11:00–20:00) · โรงอาหารและส่วนกลาง",
-      photo: "assets/maids/maid-03.jpg"
-    },
-    {
-      id: "stf-4",
-      name: "คุณวิไล เพียรทำ",
-      note: "กะเช้า (07:00–16:00) · ห้องน้ำอาคาร 2",
-      photo: "assets/maids/maid-04.jpg"
-    },
-    {
-      id: "stf-5",
-      name: "คุณอรทัย ไวงาน",
-      note: "กะเช้า (07:00–16:00) · ห้องประชุมและสำนักงาน",
-      photo: "assets/maids/maid-05.jpg"
-    },
-    {
-      id: "stf-6",
-      name: "คุณดวงใจ ใส่ใจ",
-      note: "กะบ่าย (11:00–20:00) · อาคารฟิตเนสและห้องพักผ่อน",
-      photo: "assets/maids/maid-06.jpg"
-    },
-    {
-      id: "stf-7",
-      name: "คุณรัตนา เนี้ยบทุกจุด",
-      note: "กะเช้า (07:00–16:00) · ทางเดินเชื่อมและบันไดหนีไฟ",
-      photo: "assets/maids/maid-07.jpg"
-    },
-    {
-      id: "stf-8",
-      name: "คุณกัญญา พร้อมลุย",
-      note: "กะบ่าย (11:00–20:00) · ห้องสมุดและศูนย์บริการ",
-      photo: "assets/maids/maid-08.jpg"
-    }
-  ],
+  staff: [],
   forms: [
     {
       id: "frm-restroom",
@@ -81,71 +32,62 @@ window.SEED_DATA = {
       code: "LOC-01",
       name: "โถงล็อบบี้ต้อนรับ อาคารหลัก",
       zone: "โถงต้อนรับ",
-      formId: "frm-general",
-      staffId: "stf-1"
+      formId: "frm-general"
     },
     {
       id: "loc-2",
       code: "LOC-02",
       name: "ห้องน้ำหญิง อาคาร 1 ชั้น 1",
       zone: "ห้องน้ำ",
-      formId: "frm-restroom",
-      staffId: "stf-2"
+      formId: "frm-restroom"
     },
     {
       id: "loc-3",
       code: "LOC-03",
       name: "โรงอาหารกลาง โซนที่นั่ง A",
       zone: "โรงอาหาร",
-      formId: "frm-general",
-      staffId: "stf-3"
+      formId: "frm-general"
     },
     {
       id: "loc-4",
       code: "LOC-04",
       name: "ห้องน้ำชาย อาคาร 2 ชั้น 2",
       zone: "ห้องน้ำ",
-      formId: "frm-restroom",
-      staffId: "stf-4"
+      formId: "frm-restroom"
     },
     {
       id: "loc-5",
       code: "LOC-05",
       name: "ห้องประชุมใหญ่ ชั้น 3",
       zone: "สำนักงาน",
-      formId: "frm-general",
-      staffId: "stf-5"
+      formId: "frm-general"
     },
     {
       id: "loc-6",
       code: "LOC-06",
       name: "ห้องน้ำโซนฟิตเนสและสโมสร",
       zone: "ห้องน้ำ",
-      formId: "frm-restroom",
-      staffId: "stf-6"
+      formId: "frm-restroom"
     },
     {
       id: "loc-7",
       code: "LOC-07",
       name: "ทางเดินเชื่อมอาคาร 1–2",
       zone: "ทางเดิน",
-      formId: "frm-general",
-      staffId: "stf-7"
+      formId: "frm-general"
     },
     {
       id: "loc-8",
       code: "LOC-08",
       name: "ห้องสมุดกลาง ชั้น 2",
       zone: "ห้องเรียน",
-      formId: "frm-general",
-      staffId: "stf-8"
+      formId: "frm-general"
     }
   ],
   evaluations: [
     {
       id: "EV-1001",
       locationId: "loc-4",
-      staffId: "stf-4",
       formId: "frm-restroom",
       timestamp: new Date(Date.now() - 1000 * 60 * 95).toISOString(),
       avgScore: 2.0,
@@ -162,7 +104,6 @@ window.SEED_DATA = {
     {
       id: "EV-1002",
       locationId: "loc-7",
-      staffId: "stf-7",
       formId: "frm-general",
       timestamp: new Date(Date.now() - 1000 * 60 * 180).toISOString(),
       avgScore: 2.25,
@@ -179,7 +120,6 @@ window.SEED_DATA = {
     {
       id: "EV-1003",
       locationId: "loc-1",
-      staffId: "stf-1",
       formId: "frm-general",
       timestamp: new Date(Date.now() - 1000 * 60 * 240).toISOString(),
       avgScore: 4.0,
@@ -196,7 +136,6 @@ window.SEED_DATA = {
     {
       id: "EV-1004",
       locationId: "loc-2",
-      staffId: "stf-2",
       formId: "frm-restroom",
       timestamp: new Date(Date.now() - 1000 * 60 * 300).toISOString(),
       avgScore: 3.75,
@@ -213,7 +152,6 @@ window.SEED_DATA = {
     {
       id: "EV-1005",
       locationId: "loc-5",
-      staffId: "stf-5",
       formId: "frm-general",
       timestamp: new Date(Date.now() - 1000 * 60 * 60 * 26).toISOString(),
       avgScore: 3.75,

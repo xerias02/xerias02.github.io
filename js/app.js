@@ -209,22 +209,37 @@
 
   // Team helpers (รองรับทั้งทีมหลายคน, Team Snapshot ในประวัติ และข้อมูลเก่าแบบคนเดียว)
   function getTeamMembersForEval(ev) {
+    const state = AppStore.getState();
+    const deletedStaffIds = new Set((state.deletedStaffIds || []).map(String));
+    const legacyDemoNames = new Set([
+      "คุณสมศรี รักงาน", "คุณนภา สะอาดตา", "คุณมาลี ใจดี", "คุณวิไล เพียรทำ",
+      "คุณอรทัย ไวงาน", "คุณดวงใจ ใส่ใจ", "คุณรัตนา เนี้ยบทุกจุด", "คุณกัญญา พร้อมลุย"
+    ].map((name) => name.normalize("NFKC").trim()));
+
     if (Array.isArray(ev.teamSnapshot) && ev.teamSnapshot.length) {
       return ev.teamSnapshot.map((snap) => {
-        const snapId = snap.id || snap.staffId || snap.staff_id || snap.maidId || "";
+        if (!snap) return null;
+        const snapId = String(snap.id || snap.staffId || snap.staff_id || snap.maidId || "");
+        const snapName = String(snap.name || snap.staffName || snap.staff_name || snap.fullName || "").normalize("NFKC").trim();
+        if ((snapId && deletedStaffIds.has(snapId)) || (!snapId && legacyDemoNames.has(snapName))) return null;
         const live = snapId ? AppStore.getStaffById(snapId) : null;
+        if (snapId && !live && deletedStaffIds.has(snapId)) return null;
         return {
           id: snapId || (live && live.id) || "",
-          name: (live && live.name) || snap.name || snap.staffName || snap.staff_name || snap.fullName || "ไม่ระบุ",
-          photo: (live && live.photo) || snap.photo || snap.avatar || "",
-          note: (live && live.note) || snap.note || ""
+          name: live ? live.name : (snap.name || snap.staffName || snap.staff_name || snap.fullName || "ไม่ระบุ"),
+          // A blank photo on the current staff record means the user removed it.
+          // Do not fall back to the stale photo stored in the historical snapshot.
+          photo: live ? (live.photo || "") : (snap.photo || snap.avatar || ""),
+          note: live ? (live.note || "") : (snap.note || "")
         };
-      });
+      }).filter(Boolean);
     }
     if (Array.isArray(ev.teamStaffIds) && ev.teamStaffIds.length) {
-      return ev.teamStaffIds.map((id) => AppStore.getStaffById(id)).filter(Boolean);
+      return ev.teamStaffIds
+        .filter((id) => !deletedStaffIds.has(String(id)))
+        .map((id) => AppStore.getStaffById(id)).filter(Boolean);
     }
-    if (ev.staffId) {
+    if (ev.staffId && !deletedStaffIds.has(String(ev.staffId))) {
       const stf = AppStore.getStaffById(ev.staffId);
       if (stf) return [stf];
     }
@@ -1902,6 +1917,8 @@
     }
     setActiveBottomNav("evaluate");
     window.scrollTo(0, 0);
+    // Reveal the app only after Cloud data and the requested QR/direct route are ready.
+    document.documentElement.classList.remove("app-booting");
 
     if (window.CloudSync && typeof window.CloudSync.subscribeChanges === "function") {
       window.CloudSync.subscribeChanges(async () => {
