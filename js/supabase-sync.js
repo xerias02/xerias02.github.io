@@ -26,7 +26,32 @@ function mergeZoneChanges(remoteChanges, localChanges, legacyDeleted, legacyRest
   return merged;
 }
 
-let systemStateSaveQueue = Promise.resolve();
+// Coalesce rapid system-state changes into one cloud write. The old promise
+// queue performed a SELECT + UPSERT for every intermediate snapshot, so a few
+// quick edits could leave the UI waiting behind several unnecessary round trips.
+let systemStatePendingSnapshot = null;
+let systemStatePendingWaiters = [];
+let systemStateFlushTimer = null;
+let systemStateFlushInFlight = false;
+
+function flushPendingSystemState() {
+  if (systemStateFlushInFlight || !systemStatePendingSnapshot) return;
+  systemStateFlushInFlight = true;
+  const snapshot = systemStatePendingSnapshot;
+  const waiters = systemStatePendingWaiters;
+  systemStatePendingSnapshot = null;
+  systemStatePendingWaiters = [];
+
+  window.CloudSync._saveSystemStateNow(snapshot).then((result) => {
+    waiters.forEach((resolve) => resolve(result));
+  }).catch((error) => {
+    const result = { ok: false, error };
+    waiters.forEach((resolve) => resolve(result));
+  }).finally(() => {
+    systemStateFlushInFlight = false;
+    if (systemStatePendingSnapshot) flushPendingSystemState();
+  });
+}
 
 const sbClient = window.supabase
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
@@ -180,9 +205,19 @@ window.CloudSync = {
   },
 
   saveSystemState(stateObj) {
-    const snapshot = stateObj ? JSON.parse(JSON.stringify(stateObj)) : null;
-    const task = systemStateSaveQueue.catch(() => null).then(() => this._saveSystemStateNow(snapshot));
-    systemStateSaveQueue = task.catch(() => null);
+    if (!stateObj) return Promise.resolve({ ok: false, error: new Error("ไม่มีข้อมูลที่ต้องการบันทึก") });
+    // Clone only the configuration snapshot supplied by AppStore (evaluation
+    // records and their photos are deliberately excluded there).
+    const snapshot = JSON.parse(JSON.stringify(stateObj));
+    systemStatePendingSnapshot = snapshot;
+    const task = new Promise((resolve) => systemStatePendingWaiters.push(resolve));
+    if (systemStateFlushTimer) clearTimeout(systemStateFlushTimer);
+    // A short batching window collapses near-simultaneous saves while keeping
+    // the save interaction responsive; it is not a fake success indicator.
+    systemStateFlushTimer = setTimeout(() => {
+      systemStateFlushTimer = null;
+      flushPendingSystemState();
+    }, 120);
     return task;
   },
 

@@ -235,10 +235,11 @@
   function pushSystemStateToCloud() {
     if (isApplyingRemoteState || !db) return Promise.resolve({ ok: true });
     if (window.CloudSync && typeof window.CloudSync.saveSystemState === "function") {
-      const cleanState = JSON.parse(JSON.stringify(db));
-      cleanState.evaluations = (cleanState.evaluations || []).filter(
-        (ev) => ev && ev.id !== "SYSTEM_STATE_SYNC"
-      );
+      // The system-state row only contains configuration (staff, locations,
+      // forms, zones and attendance). Do not clone the evaluation history here:
+      // it may contain large base64 photos and is stored in its own rows.
+      const cleanState = { ...db };
+      delete cleanState.evaluations;
       return window.CloudSync.saveSystemState(cleanState);
     }
     return Promise.resolve({ ok: false });
