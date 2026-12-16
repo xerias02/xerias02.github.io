@@ -1,9 +1,21 @@
 <!DOCTYPE html>
-<html lang="th">
+<html lang="th" class="app-booting">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>ระบบประเมินพื้นที่และผลการปฏิบัติงานแม่บ้านผ่าน QR Code</title>
+  <style id="app-boot-critical-style">
+    html.app-booting, html.app-booting body { min-height:100%; background:#f3f7f7; }
+    html.app-booting body > *:not(#appBootScreen) { visibility:hidden !important; }
+    #appBootScreen { display:none; }
+    html.app-booting #appBootScreen { visibility:visible; position:fixed; inset:0; z-index:2147483000; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:16px; padding:24px; background:#f3f7f7; color:#0f766e; font-family:Kanit, sans-serif; text-align:center; }
+    #appBootScreen .boot-mark { width:58px; height:58px; border-radius:18px; display:grid; place-items:center; background:#d8f5ef; font-size:27px; }
+    #appBootScreen .boot-spinner { width:28px; height:28px; border:3px solid #cde8e4; border-top-color:#0f9488; border-radius:50%; animation:appBootSpin .8s linear infinite; }
+    #appBootScreen p { margin:0; font-size:14px; color:#64748b; }
+    @keyframes appBootSpin { to { transform:rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { #appBootScreen .boot-spinner { animation:none; } }
+  </style>
+
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -13,6 +25,12 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+  <div id="appBootScreen" role="status" aria-live="polite">
+    <div class="boot-mark" aria-hidden="true">✦</div>
+    <div class="boot-spinner" aria-hidden="true"></div>
+    <strong>กำลังเตรียมระบบประเมิน</strong>
+    <p>กำลังโหลดข้อมูลและตรวจสอบจุดประเมิน...</p>
+  </div>
 
   <!-- Top App Bar -->
   <header class="app-header">
