@@ -469,7 +469,8 @@
           phone: payload.phone || "",
           responsibleArea: payload.responsibleArea || "",
           note: payload.note || "",
-          photo: payload.photo !== undefined ? payload.photo : state.staff[idx].photo
+          photo: payload.photo !== undefined ? payload.photo : state.staff[idx].photo,
+          updatedAt: new Date().toISOString()
         };
       }
     } else {
@@ -479,7 +480,8 @@
         phone: payload.phone || "",
         responsibleArea: payload.responsibleArea || "",
         note: payload.note || "",
-        photo: payload.photo || ""
+        photo: payload.photo || "",
+        updatedAt: new Date().toISOString()
       });
     }
     save();
@@ -690,14 +692,15 @@
     if (payload.id) {
       const idx = state.forms.findIndex((f) => f.id === payload.id);
       if (idx !== -1) {
-        state.forms[idx] = { ...state.forms[idx], ...payload };
+        state.forms[idx] = { ...state.forms[idx], ...payload, updatedAt: new Date().toISOString() };
       }
     } else {
       state.forms.push({
         id: "frm-" + Date.now(),
         title: payload.title,
         desc: payload.desc || "",
-        questions: payload.questions || []
+        questions: payload.questions || [],
+        updatedAt: new Date().toISOString()
       });
     }
     save();

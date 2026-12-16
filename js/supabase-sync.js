@@ -153,12 +153,24 @@ window.CloudSync = {
 
     ["locations", "forms", "staff"].forEach((key) => {
       const byId = new Map();
-      // Remote first; local wins for the same ID.
+      // Pick the newest version per record. The previous unconditional
+      // local-wins rule let an older browser cache overwrite a newer Cloud
+      // assignment after realtime sync (e.g. a location team reverting to 0).
       (Array.isArray(remote[key]) ? remote[key] : []).forEach((item) => {
         if (item && item.id) byId.set(String(item.id), item);
       });
       (Array.isArray(local[key]) ? local[key] : []).forEach((item) => {
-        if (item && item.id) byId.set(String(item.id), item);
+        if (!item || !item.id) return;
+        const id = String(item.id);
+        const remoteItem = byId.get(id);
+        if (!remoteItem) {
+          byId.set(id, item);
+          return;
+        }
+        const remoteTime = Date.parse(remoteItem.updatedAt || remoteItem.updated_at || "") || 0;
+        const localTime = Date.parse(item.updatedAt || item.updated_at || "") || 0;
+        // On a tie prefer local because it is the active user action being saved.
+        if (localTime >= remoteTime) byId.set(id, item);
       });
       const deleted = new Set(merged[key === "locations" ? "deletedLocationIds" : key === "forms" ? "deletedFormIds" : "deletedStaffIds"]);
       merged[key] = [...byId.values()].filter((item) => !deleted.has(String(item.id)));
@@ -258,6 +270,28 @@ window.CloudSync = {
       if (error) throw error;
       if (!savedRow || savedRow.id !== "SYSTEM_STATE_SYNC") {
         throw new Error("Supabase ไม่ยืนยันการบันทึกข้อมูลส่วนกลาง");
+      }
+      // Read back the committed payload so the UI only reports success when
+      // the location/team data itself (not just the row ID) is present in Cloud.
+      const { data: verifiedRow, error: verifyError } = await sbClient
+        .from("evaluations")
+        .select("payload")
+        .eq("id", "SYSTEM_STATE_SYNC")
+        .single();
+      if (verifyError) throw verifyError;
+      const verifiedState = verifiedRow && verifiedRow.payload && verifiedRow.payload.state;
+      if (!verifiedState || !Array.isArray(verifiedState.locations)) {
+        throw new Error("อ่านยืนยันข้อมูลจุดประเมินจาก Cloud ไม่สำเร็จ");
+      }
+      const expectedLocations = Array.isArray(safeState.locations) ? safeState.locations : [];
+      for (const expected of expectedLocations) {
+        const actual = verifiedState.locations.find((item) => item && String(item.id) === String(expected.id));
+        if (!actual) continue; // Deleted locations are handled by tombstones.
+        const expectedIds = Array.isArray(expected.staffIds) ? expected.staffIds.map(String).sort() : (expected.staffId ? [String(expected.staffId)] : []);
+        const actualIds = Array.isArray(actual.staffIds) ? actual.staffIds.map(String).sort() : (actual.staffId ? [String(actual.staffId)] : []);
+        if (JSON.stringify(expectedIds) !== JSON.stringify(actualIds)) {
+          throw new Error(`Cloud ยังยืนยันรายชื่อแม่บ้านของ ${expected.name || expected.code || expected.id} ไม่ตรงกับข้อมูลที่บันทึก`);
+        }
       }
       return { ok: true, updatedAt: nowIso, id: savedRow.id };
     } catch (error) {
