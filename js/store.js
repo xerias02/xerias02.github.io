@@ -158,6 +158,21 @@
     state.restoredZoneNames = Object.entries(state.zoneChanges)
       .filter(([, change]) => change && change.action === "active")
       .map(([, change]) => change.name);
+
+    // Reconcile the category directory with the location records. Older Cloud
+    // snapshots can retain a location.zone value while omitting that category
+    // from state.zones; restore the missing active category instead of hiding
+    // its locations from the management screen. Deleted categories have
+    // already been detached above and therefore are not reintroduced here.
+    const knownZoneKeys = new Set(state.zones.map(zoneKey));
+    (state.locations || []).forEach((loc) => {
+      const name = normalizeZoneName(loc && loc.zone);
+      const key = zoneKey(name);
+      if (!key || knownZoneKeys.has(key)) return;
+      state.zones.push(name);
+      knownZoneKeys.add(key);
+    });
+    state.zones.sort((a, b) => a.localeCompare(b, "th"));
     return state;
   }
 

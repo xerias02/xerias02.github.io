@@ -310,14 +310,25 @@
   // ==========================================
   // VIEW 1: SPOT PICKER
   // ==========================================
+  function normalizeZoneLabel(value) {
+    return String(value == null ? "" : value).normalize("NFKC").trim().replace(/\s+/g, " ");
+  }
+
+  // Keep the category directory consistent with the locations actually shown
+  // to users. Older Cloud snapshots can contain a location whose zone is not
+  // present in state.zones; deriving the list from both sources prevents that
+  // location (for example LOC-05) from disappearing from System Management.
+  function getLiveZoneNames(state) {
+    const names = [ ...(state.zones || []), ...(state.locations || []).map((loc) => loc && loc.zone) ];
+    return [...new Map(names.map(normalizeZoneLabel).filter(Boolean).map((name) => [name.toLocaleLowerCase(), name])).values()]
+      .sort((a, b) => a.localeCompare(b, "th"));
+  }
+
   function renderSpotPicker() {
     const state = AppStore.getState();
     const searchVal = (document.getElementById("spotSearchInput").value || "").trim().toLowerCase();
 
-    const liveZones = [...new Map((state.zones || []).filter(Boolean).map((zone) => {
-      const normalized = String(zone).normalize("NFKC").trim().replace(/\s+/g, " ");
-      return [normalized.toLocaleLowerCase(), normalized];
-    })).values()].sort((a, b) => a.localeCompare(b, "th"));
+    const liveZones = getLiveZoneNames(state);
     const zones = ["ALL", ...liveZones];
     if (currentZoneFilter !== "ALL" && !liveZones.includes(currentZoneFilter)) currentZoneFilter = "ALL";
   const chipsWrap = document.getElementById("spotZoneFilterChips");
@@ -337,7 +348,7 @@
     });
 
     const filtered = state.locations.filter((loc) => {
-      if (currentZoneFilter !== "ALL" && loc.zone !== currentZoneFilter) return false;
+      if (currentZoneFilter !== "ALL" && normalizeZoneLabel(loc.zone).toLocaleLowerCase() !== normalizeZoneLabel(currentZoneFilter).toLocaleLowerCase()) return false;
       if (!searchVal) return true;
       const teamInfo = AppStore.getLocationTeamInfo(loc.id, todayAttendanceKey());
       const memberNames = teamInfo.members.map((m) => m.name.toLowerCase()).join(" ");
@@ -1415,19 +1426,20 @@
     const locationsWrap = document.getElementById("adminLocationsList");
     if (!wrap || !locationsWrap) return;
     const query = (document.getElementById("adminAreaSearch")?.value || "").trim().toLocaleLowerCase();
-    const zones = [...new Map((state.zones || []).filter(Boolean).map((zone) => {
-      const normalized = String(zone).normalize("NFKC").trim().replace(/\s+/g, " ");
-      return [normalized.toLocaleLowerCase(), normalized];
-    })).values()].sort((a, b) => a.localeCompare(b, "th"));
+    const zones = getLiveZoneNames(state);
+    const zoneMatches = (loc, zone) => normalizeZoneLabel(loc && loc.zone).toLocaleLowerCase() === normalizeZoneLabel(zone).toLocaleLowerCase();
+    const allLocations = Array.isArray(state.locations) ? state.locations : [];
     const filteredZones = zones.filter((zone) => {
-      const items = (state.locations || []).filter((loc) => loc.zone === zone);
+      const items = allLocations.filter((loc) => zoneMatches(loc, zone));
       return !query || zone.toLocaleLowerCase().includes(query) || items.some((loc) => [loc.name, loc.code, loc.building].some((v) => String(v || "").toLocaleLowerCase().includes(query)));
     });
+    const unassignedLocations = allLocations.filter((loc) => !normalizeZoneLabel(loc && loc.zone));
+    const showUnassigned = unassignedLocations.length > 0 && (!query || "ยังไม่จัดประเภท".includes(query) || unassignedLocations.some((loc) => [loc.name, loc.code, loc.building].some((v) => String(v || "").toLocaleLowerCase().includes(query))));
 
     wrap.innerHTML = `<div class="zone-manager-compact-heading"><strong><i class="fa-solid fa-layer-group"></i> ประเภทพื้นที่</strong><span>${filteredZones.length} / ${zones.length} ประเภท</span></div>`;
     if (!filteredZones.length) wrap.innerHTML += `<div class="admin-empty-search">${query ? "ไม่พบประเภทหรือพื้นที่ที่ตรงกับคำค้นหา" : "ยังไม่มีประเภทพื้นที่"}</div>`;
     wrap.innerHTML += filteredZones.map((zone) => {
-      const usedCount = (state.locations || []).filter((loc) => loc.zone === zone).length;
+      const usedCount = allLocations.filter((loc) => zoneMatches(loc, zone)).length;
       const safeZone = adminEscape(zone);
       return `<div class="zone-admin-card zone-admin-card-modern">
         <div class="zone-admin-card-icon"><i class="fa-solid fa-folder"></i></div>
@@ -1438,7 +1450,7 @@
     }).join("");
 
     const groups = filteredZones.map((zone) => {
-      let items = (state.locations || []).filter((loc) => loc.zone === zone);
+      let items = allLocations.filter((loc) => zoneMatches(loc, zone));
       if (query && !zone.toLocaleLowerCase().includes(query)) items = items.filter((loc) => [loc.name, loc.code, loc.building].some((v) => String(v || "").toLocaleLowerCase().includes(query)));
       const safeZone = adminEscape(zone);
       const rows = items.map((loc) => {
@@ -1448,7 +1460,15 @@
       }).join("");
       return `<details class="admin-location-group" open><summary><span><i class="fa-solid fa-folder-open"></i> ${safeZone}</span><span class="admin-group-summary-actions"><button type="button" class="zone-action-btn btn-edit-zone-group" data-zone="${adminEscape(encodeURIComponent(zone))}" aria-label="แก้ไขชื่อประเภท ${safeZone}" title="แก้ไขชื่อประเภท"><i class="fa-solid fa-pen"></i></button><span class="admin-group-count">${items.length} จุด <i class="fa-solid fa-chevron-down"></i></span></span></summary><div class="admin-location-group-body">${rows || `<div class="admin-empty-search">${query ? "ไม่พบจุดประเมินที่ตรงกับคำค้นหา" : "ยังไม่มีจุดประเมินในประเภทนี้"}</div>`}</div></details>`;
     }).join("");
-    locationsWrap.innerHTML = `<div class="zone-manager-compact-heading"><strong><i class="fa-solid fa-location-dot"></i> จุดประเมินตามประเภท</strong><span>${filteredZones.reduce((n,z)=>n+(state.locations||[]).filter(l=>l.zone===z && (!query || z.toLocaleLowerCase().includes(query) || [l.name,l.code,l.building].some(v=>String(v||"").toLocaleLowerCase().includes(query)))).length,0)} จุด</span></div>${groups || `<div class="admin-empty-search">ไม่พบข้อมูลที่ตรงกับคำค้นหา</div>`}`;
+    const visibleUnassignedLocations = showUnassigned ? unassignedLocations.filter((loc) => !query || [loc.name, loc.code, loc.building].some((v) => String(v || "").toLocaleLowerCase().includes(query))) : [];
+    const unassignedRows = visibleUnassignedLocations.map((loc) => {
+      const members = AppStore.normalizeLocationStaffIds(loc).map((id) => AppStore.getStaffById(id)).filter(Boolean);
+      const form = AppStore.getFormById(loc.formId);
+      return `<div class="admin-grouped-location-item"><div class="admin-grouped-location-main"><span class="spot-code-pill">${adminEscape(loc.code)}${loc.building ? ` · ${adminEscape(loc.building)}` : ""}</span><strong>${adminEscape(loc.name)}</strong><small>แม่บ้าน ${members.length} คน · ${adminEscape(form ? form.title : "ไม่ระบุชุดแบบประเมิน")}</small></div><div class="admin-item-actions"><button type="button" class="btn-outline-sm btn-qr-loc" data-id="${adminEscape(loc.id)}" title="ดู QR"><i class="fa-solid fa-qrcode"></i></button><button type="button" class="btn-outline-sm btn-edit-loc" data-id="${adminEscape(loc.id)}" title="แก้ไข"><i class="fa-solid fa-pen"></i></button><button type="button" class="btn-danger-sm btn-del-loc" data-id="${adminEscape(loc.id)}" title="ลบ"><i class="fa-solid fa-trash"></i></button></div></div>`;
+    }).join("");
+    const unassignedGroup = unassignedRows ? `<details class="admin-location-group" open><summary><span><i class="fa-solid fa-folder-open"></i> ยังไม่จัดประเภท</span><span class="admin-group-summary-actions"><span class="admin-group-count">${visibleUnassignedLocations.length} จุด <i class="fa-solid fa-chevron-down"></i></span></span></summary><div class="admin-location-group-body">${unassignedRows}</div></details>` : "";
+    const totalVisible = filteredZones.reduce((n, z) => n + allLocations.filter((loc) => zoneMatches(loc, z) && (!query || z.toLocaleLowerCase().includes(query) || [loc.name, loc.code, loc.building].some((v) => String(v || "").toLocaleLowerCase().includes(query)))).length, 0) + visibleUnassignedLocations.length;
+    locationsWrap.innerHTML = `<div class="zone-manager-compact-heading"><strong><i class="fa-solid fa-location-dot"></i> จุดประเมินตามประเภท</strong><span>${totalVisible} จุด</span></div>${groups}${unassignedGroup}${groups || unassignedGroup ? "" : `<div class="admin-empty-search">ไม่พบข้อมูลที่ตรงกับคำค้นหา</div>`}`;
 
     const editZone = async (encodedZone) => {
       const oldZone = decodeURIComponent(encodedZone);
