@@ -176,6 +176,100 @@
     return state;
   }
 
+  // One-way cleanup for the broken duplicate LOC-05 record. The old LOC-09
+  // behavior-room entry is retained as the final location and becomes LOC-08.
+  // Location IDs are deliberately preserved so historical evaluations remain linked.
+  function normalizePersonName(value) {
+    return String(value == null ? "" : value)
+      .normalize("NFKC")
+      .replace(/^\s*คุณ\s*/u, "")
+      .replace(/[\s.·•_-]+/gu, "")
+      .trim()
+      .toLocaleLowerCase();
+  }
+
+  function findStaffIdsByNames(state, expectedNames) {
+    const staff = Array.isArray(state.staff) ? state.staff : [];
+    return expectedNames.map((expected) => {
+      const target = normalizePersonName(expected);
+      const matches = staff.filter((person) => {
+        const candidates = [person && person.name, person && person.nickname]
+          .map(normalizePersonName).filter(Boolean);
+        return candidates.some((candidate) => candidate === target);
+      });
+      return matches.length === 1 ? String(matches[0].id) : "";
+    });
+  }
+
+  function canonicalLocationStaffNames(location, oldCode) {
+    const label = normalizeZoneName(location && location.name);
+    const compact = normalizePersonName(label);
+    // Name matching is preferred so the migration remains idempotent after codes shift.
+    if (compact.includes(normalizePersonName("ห้องน้ำหลังอาคาร A"))) return ["ตุ๊ดตู่", "วิภานันท์"];
+    if (compact.includes(normalizePersonName("อาคารฝ่ายส่งเสริม"))) return ["ล้วน"];
+    if (compact.includes(normalizePersonName("ห้อง ICT"))) return ["ล้วน"];
+    if (compact.includes(normalizePersonName("อเนกประสงค์")) || compact.includes(normalizePersonName("ที่นั่งพักผ่อน"))) return ["สิริกัญญา"];
+    if (compact.includes(normalizePersonName("ห้องงานพฤติกรรม"))) return ["จุฑาทิพย์", "โสภา", "กนก"];
+    if (compact === normalizePersonName("อาคาร A") || compact.includes(normalizePersonName("อาคาร A"))) return ["ตุ๊ดตู่", "วิภานันท์"];
+    if (compact === normalizePersonName("อาคาร C") || compact.includes(normalizePersonName("อาคาร C"))) return ["จริยา"];
+    if (compact === normalizePersonName("อาคาร D") || compact.includes(normalizePersonName("อาคาร D"))) return ["จุฑาทิพย์", "โสภา", "กนก"];
+
+    return null;
+  }
+
+  function applyCanonicalLocationCleanup(state) {
+    if (!state || typeof state !== "object") return false;
+    if (!Array.isArray(state.locations)) state.locations = [];
+    if (!Array.isArray(state.deletedLocationIds)) state.deletedLocationIds = [];
+    let changed = false;
+
+    const retired = state.locations.filter((location) => {
+      if (!location) return false;
+      const code = String(location.code || "").trim().toUpperCase();
+      const name = normalizePersonName(location.name || "");
+      return code === "LOC-05" && name.includes(normalizePersonName("ห้องงานพฤติกรรม"));
+    });
+    if (retired.length) {
+      const tombstones = new Set(state.deletedLocationIds.map(String));
+      retired.forEach((location) => tombstones.add(String(location.id)));
+      state.deletedLocationIds = [...tombstones];
+      const retiredIds = new Set(retired.map((location) => String(location.id)));
+      state.locations = state.locations.filter((location) => !location || !retiredIds.has(String(location.id)));
+      changed = true;
+    }
+
+    // Sort by the previous LOC number, then compact the remaining eight entries.
+    const ordered = [...state.locations].filter(Boolean).sort((a, b) => {
+      const na = Number((String(a.code || "").match(/LOC-(\d+)/i) || [])[1] || 9999);
+      const nb = Number((String(b.code || "").match(/LOC-(\d+)/i) || [])[1] || 9999);
+      return na - nb || String(a.id).localeCompare(String(b.id));
+    });
+    ordered.forEach((location, index) => {
+      const nextCode = "LOC-" + String(index + 1).padStart(2, "0");
+      if (location.code !== nextCode) {
+        location.code = nextCode;
+        location.updatedAt = new Date().toISOString();
+        changed = true;
+      }
+
+      const expectedNames = canonicalLocationStaffNames(location, String(location.code || "").toUpperCase());
+      if (expectedNames) {
+        const ids = findStaffIdsByNames(state, expectedNames);
+        // Do not erase assignments if one of the expected staff records is not present.
+        if (ids.length && ids.every(Boolean)) {
+          const currentIds = normalizeLocationStaffIds(location).map(String);
+          if (JSON.stringify(currentIds) !== JSON.stringify(ids)) {
+            location.staffIds = ids;
+            location.staffId = ids[0] || "";
+            location.updatedAt = new Date().toISOString();
+            changed = true;
+          }
+        }
+      }
+    });
+    return changed;
+  }
+
   function normalizeLocationStaffIds(loc) {
     if (!loc) return [];
     if (Array.isArray(loc.staffIds)) {
@@ -234,12 +328,14 @@
       loc.staffId = ids[0] || "";
     });
 
-    if (cleanLegacySeedStaff(db)) {
+    const legacyStaffChanged = cleanLegacySeedStaff(db);
+    const locationCleanupChanged = applyCanonicalLocationCleanup(db);
+    if (legacyStaffChanged || locationCleanupChanged) {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(db)); }
-      catch (e) { console.warn("Could not persist legacy maid cleanup locally:", e); }
+      catch (e) { console.warn("Could not persist startup cleanup locally:", e); }
       // Push after the current call stack so AppStore is fully initialized.
       Promise.resolve().then(() => pushSystemStateToCloud()).then((result) => {
-        if (!result || result.ok !== true) console.warn("Legacy maid cleanup is saved locally; Cloud confirmation is pending.", result && result.error);
+        if (!result || result.ok !== true) console.warn("Startup cleanup is saved locally; Cloud confirmation is pending.", result && result.error);
       });
     }
     return db;
@@ -695,6 +791,7 @@
     isApplyingRemoteState = true;
     let legacyStaffCleanupNeeded = false;
     let localLocationChangesNeedPush = false;
+    let canonicalLocationCleanupNeeded = false;
     try {
       if (remoteStatePack && remoteStatePack.state && typeof remoteStatePack.state === "object") {
         const rs = remoteStatePack.state;
@@ -774,6 +871,7 @@
       // Apply one-way legacy maid migration after merging Cloud + local state.
       // Tombstones are unioned, so a deleted demo record cannot be restored by an old device.
       legacyStaffCleanupNeeded = cleanLegacySeedStaff(db);
+      canonicalLocationCleanupNeeded = applyCanonicalLocationCleanup(db);
 
       // Resolve historical location IDs against the shared location directory.
       const locationsById = new Map((db.locations || []).map((loc) => [String(loc.id), loc]));
@@ -796,7 +894,7 @@
       isApplyingRemoteState = false;
     }
 
-    if (legacyStaffCleanupNeeded || localLocationChangesNeedPush) {
+    if (legacyStaffCleanupNeeded || localLocationChangesNeedPush || canonicalLocationCleanupNeeded) {
       const syncResult = await pushSystemStateToCloud();
       if (!syncResult || syncResult.ok !== true) {
         console.warn("Local staff/location changes are retained on this device; Cloud persistence needs verification.", syncResult && syncResult.error);
