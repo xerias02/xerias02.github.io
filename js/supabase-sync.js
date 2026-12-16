@@ -215,9 +215,16 @@ window.CloudSync = {
         evaluated_at: nowIso,
         created_at: nowIso
       };
-      const { error } = await sbClient.from("evaluations").upsert([row], { onConflict: "id" });
+      const { data: savedRow, error } = await sbClient
+        .from("evaluations")
+        .upsert([row], { onConflict: "id" })
+        .select("id, created_at")
+        .single();
       if (error) throw error;
-      return { ok: true, updatedAt: nowIso };
+      if (!savedRow || savedRow.id !== "SYSTEM_STATE_SYNC") {
+        throw new Error("Supabase ไม่ยืนยันการบันทึกข้อมูลส่วนกลาง");
+      }
+      return { ok: true, updatedAt: nowIso, id: savedRow.id };
     } catch (error) {
       console.error("Supabase saveSystemState failed:", error);
       return { ok: false, error };

@@ -483,16 +483,19 @@
       ? [...new Set(payload.staffIds.filter(Boolean))]
       : (payload.staffId ? [payload.staffId] : []);
 
+    const updatedAt = new Date().toISOString();
     if (payload.id) {
-      const idx = state.locations.findIndex((l) => l.id === payload.id);
-      if (idx !== -1) {
-        state.locations[idx] = {
-          ...state.locations[idx],
-          ...payload,
-          staffIds: normalizedStaffIds,
-          staffId: normalizedStaffIds[0] || ""
-        };
+      const idx = state.locations.findIndex((l) => String(l.id) === String(payload.id));
+      if (idx === -1) {
+        return { ok: false, error: new Error("ไม่พบจุดประเมินที่ต้องการแก้ไข กรุณาปิดแล้วเปิดรายการใหม่อีกครั้ง") };
       }
+      state.locations[idx] = {
+        ...state.locations[idx],
+        ...payload,
+        staffIds: normalizedStaffIds,
+        staffId: normalizedStaffIds[0] || "",
+        updatedAt
+      };
     } else {
       const nextNum = String(state.locations.length + 1).padStart(2, "0");
       state.locations.push({
@@ -503,10 +506,13 @@
         zone: payload.zone,
         formId: payload.formId,
         staffIds: normalizedStaffIds,
-        staffId: normalizedStaffIds[0] || ""
+        staffId: normalizedStaffIds[0] || "",
+        updatedAt
       });
     }
-    save();
+    // Return the Cloud result to the form. The caller must not report success
+    // until the shared SYSTEM_STATE_SYNC row has been confirmed by Supabase.
+    return save();
   }
 
   function addZone(zone) {
@@ -672,6 +678,7 @@
 
     isApplyingRemoteState = true;
     let legacyStaffCleanupNeeded = false;
+    let localLocationChangesNeedPush = false;
     try {
       if (remoteStatePack && remoteStatePack.state && typeof remoteStatePack.state === "object") {
         const rs = remoteStatePack.state;
@@ -680,13 +687,31 @@
         (Array.isArray(rs.staff) ? rs.staff : []).forEach((person) => { if (person && person.id) mergedStaffById.set(String(person.id), person); });
         (Array.isArray(current.staff) ? current.staff : []).forEach((person) => { if (person && person.id) mergedStaffById.set(String(person.id), person); });
         const deletedStaffSet = new Set(mergedDeletedStaffIds);
+        const mergedDeletedLocationIds = [...new Set([...(current.deletedLocationIds || []), ...(Array.isArray(rs.deletedLocationIds) ? rs.deletedLocationIds : [])].map(String))];
+        const mergedLocationsById = new Map();
+        (Array.isArray(rs.locations) ? rs.locations : []).forEach((location) => {
+          if (location && location.id) mergedLocationsById.set(String(location.id), location);
+        });
+        (Array.isArray(current.locations) ? current.locations : []).forEach((location) => {
+          if (!location || !location.id) return;
+          const key = String(location.id);
+          const remoteLocation = mergedLocationsById.get(key);
+          const localTime = Date.parse(location.updatedAt || "") || 0;
+          const remoteTime = Date.parse(remoteLocation && remoteLocation.updatedAt || "") || 0;
+          if (!remoteLocation || localTime > remoteTime) {
+            mergedLocationsById.set(key, location);
+            if (!remoteLocation || localTime > remoteTime) localLocationChangesNeedPush = true;
+          }
+        });
+        const deletedLocationSet = new Set(mergedDeletedLocationIds);
         db = {
           ...cloneSeed(),
           ...rs,
           staff: [...mergedStaffById.values()].filter((person) => !deletedStaffSet.has(String(person.id))),
           deletedStaffIds: mergedDeletedStaffIds,
+          deletedLocationIds: mergedDeletedLocationIds,
           forms: Array.isArray(rs.forms) ? rs.forms : current.forms,
-          locations: Array.isArray(rs.locations) ? rs.locations : current.locations,
+          locations: [...mergedLocationsById.values()].filter((location) => !deletedLocationSet.has(String(location.id))),
           buildings: Array.isArray(rs.buildings) ? rs.buildings : current.buildings,
           zones: [...(Array.isArray(rs.zones) ? rs.zones : []), ...(Array.isArray(current.zones) ? current.zones : [])],
           attendance: rs.attendance && typeof rs.attendance === "object" ? rs.attendance : current.attendance,
@@ -755,10 +780,10 @@
       isApplyingRemoteState = false;
     }
 
-    if (legacyStaffCleanupNeeded) {
-      const cleanupResult = await pushSystemStateToCloud();
-      if (!cleanupResult || cleanupResult.ok !== true) {
-        console.warn("Legacy maid cleanup is local; Cloud persistence needs verification.", cleanupResult && cleanupResult.error);
+    if (legacyStaffCleanupNeeded || localLocationChangesNeedPush) {
+      const syncResult = await pushSystemStateToCloud();
+      if (!syncResult || syncResult.ok !== true) {
+        console.warn("Local staff/location changes are retained on this device; Cloud persistence needs verification.", syncResult && syncResult.error);
       }
     }
     return db.evaluations;

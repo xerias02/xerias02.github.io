@@ -2386,20 +2386,36 @@
 
     document.getElementById("openNewLocationModalBtn").addEventListener("click", () => openLocationModal(null));
 
-    document.getElementById("locationForm").addEventListener("submit", (e) => {
+    document.getElementById("locationForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      AppStore.saveLocation({
-        id: document.getElementById("locEditId").value || null,
-        name: document.getElementById("locNameInput").value.trim(),
-        building: document.getElementById("locBuildingSelect").value.trim(),
-        zone: document.getElementById("locZoneInput").value.trim(),
-        formId: document.getElementById("locFormSelect").value,
-        staffIds: [...selectedLocationStaffIds]
-      });
-      document.getElementById("locationModal").hidden = true;
-      renderManageView();
-      renderSpotPicker();
-      showAdminResult("บันทึกจุดประเมินสำเร็จ", "บันทึกข้อมูลจุดประเมินและสมาชิกทีมเรียบร้อยแล้ว");
+      const form = e.currentTarget;
+      const submitButton = form.querySelector('[type="submit"]');
+      if (submitButton && submitButton.disabled) return;
+      if (submitButton) { submitButton.disabled = true; submitButton.dataset.originalText = submitButton.textContent; submitButton.textContent = "กำลังบันทึกและซิงค์..."; }
+      try {
+        const result = await AppStore.saveLocation({
+          id: document.getElementById("locEditId").value || null,
+          name: document.getElementById("locNameInput").value.trim(),
+          building: document.getElementById("locBuildingSelect").value.trim(),
+          zone: document.getElementById("locZoneInput").value.trim(),
+          formId: document.getElementById("locFormSelect").value,
+          staffIds: [...selectedLocationStaffIds]
+        });
+        if (!result || result.ok !== true) {
+          const detail = result && result.error && result.error.message ? result.error.message : "ไม่สามารถยืนยันการบันทึกข้อมูลบน Cloud ได้ กรุณาตรวจสอบอินเทอร์เน็ตและการตั้งค่า Supabase แล้วกดบันทึกอีกครั้ง";
+          showAdminResult("ซิงค์ข้อมูลไม่สำเร็จ", `ข้อมูลถูกเก็บไว้ในเครื่องนี้แล้ว แต่ยังไม่ยืนยันการซิงค์ไปยังอุปกรณ์อื่น: ${detail}`, false);
+          return;
+        }
+        document.getElementById("locationModal").hidden = true;
+        renderManageView();
+        renderSpotPicker();
+        showAdminResult("บันทึกจุดประเมินสำเร็จ", "บันทึกและยืนยันการซิงค์รายชื่อแม่บ้านผู้รับผิดชอบกับ Cloud เรียบร้อยแล้ว");
+      } catch (error) {
+        console.error("Save location/team failed:", error);
+        showAdminResult("บันทึกไม่สำเร็จ", `ข้อมูลอาจถูกเก็บไว้ในเครื่องนี้แล้ว แต่เกิดข้อผิดพลาดระหว่างซิงค์: ${error && error.message ? error.message : "กรุณาลองใหม่"}`, false);
+      } finally {
+        if (submitButton) { submitButton.disabled = false; submitButton.textContent = submitButton.dataset.originalText || "บันทึก"; }
+      }
     });
 
     document.getElementById("openNewFormModalBtn").addEventListener("click", () => openFormBuilderModal(null));
